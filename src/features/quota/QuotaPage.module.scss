@@ -29,10 +29,30 @@
   justify-content: space-between;
   gap: 12px;
   min-width: 0;
+  flex-wrap: wrap;
 
   > :first-child {
     flex: 1 1 auto;
     min-width: 0;
+  }
+}
+
+.tabsRightControls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.viewModeSelect {
+  min-width: 112px;
+
+  button[aria-haspopup='listbox'] {
+    height: 34px;
+    border-radius: 10px;
+    border: 1px solid var(--border-color);
+    background: var(--bg-primary);
+    color: var(--text-primary);
   }
 }
 

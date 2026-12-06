@@ -15,6 +15,7 @@ import { PLUGIN_CONFIG } from './providers/plugin/data';
 import { XAI_CONFIG } from './providers/xai/data';
 import type { QuotaProviderType } from './providers/types';
 import { QUOTA_TAB_ORDER, type QuotaSortMode, type QuotaTabId } from './constants';
+import type { SmartQuotaSignal } from './smartSort';
 
 const QUOTA_FILTER_MAP: Record<QuotaProviderType, (file: AuthFileItem) => boolean> = {
   antigravity: ANTIGRAVITY_CONFIG.filterFn,
@@ -102,9 +103,41 @@ export function filterEntriesBySearch(entries: QuotaFileEntry[], search: string)
 export function sortQuotaEntries(
   entries: QuotaFileEntry[],
   mode: QuotaSortMode,
-  resolveNextRecoveryMs: (entry: QuotaFileEntry) => number | null
+  resolveNextRecoveryMs: (entry: QuotaFileEntry) => number | null,
+  resolveSmartSignal?: (entry: QuotaFileEntry) => SmartQuotaSignal
 ): QuotaFileEntry[] {
-  if (mode !== 'soonest') return [...entries];
+  if (mode === 'default') return [...entries];
+
+  if (mode === 'smart') {
+    if (!resolveSmartSignal) return [...entries];
+    const byType = new Map<QuotaProviderType, Array<{ entry: QuotaFileEntry; index: number; signal: SmartQuotaSignal }>>();
+    const groupOrder: QuotaProviderType[] = [];
+
+    entries.forEach((entry, index) => {
+      let group = byType.get(entry.type);
+      if (!group) {
+        group = [];
+        byType.set(entry.type, group);
+        groupOrder.push(entry.type);
+      }
+      group.push({ entry, index, signal: resolveSmartSignal(entry) });
+    });
+
+    const result: QuotaFileEntry[] = [];
+    for (const type of groupOrder) {
+      const group = byType.get(type);
+      if (!group) continue;
+      group.sort((a, b) => {
+        if (b.signal.tier !== a.signal.tier) return b.signal.tier - a.signal.tier;
+        if (b.signal.score !== a.signal.score) return b.signal.score - a.signal.score;
+        return a.index - b.index;
+      });
+      for (const item of group) {
+        result.push(item.entry);
+      }
+    }
+    return result;
+  }
 
   // Decorate once — resolving pokes at provider-shaped state per entry.
   return entries

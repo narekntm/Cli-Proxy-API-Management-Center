@@ -48,6 +48,7 @@ import {
 import { ChangeReviewDialog } from './components/ChangeReviewDialog';
 import { PolicyPanel } from './components/PolicyPanel';
 import { RoutingSaveBar } from './components/RoutingSaveBar';
+import { SmartBalancerCard } from './components/SmartBalancerCard';
 import { usePageTransitionLayer } from '@/components/common/PageTransitionLayer';
 import { TierLadder } from './components/TierLadder';
 import { WeightDialog } from './components/WeightDialog';
@@ -388,6 +389,14 @@ export function RoutingPage() {
           {t('routing.title')}
         </h1>
       </header>
+
+      <SmartBalancerCard
+        connected={connected}
+        nowMs={nowMs}
+        onSynced={() => {
+          if (!dirty) void load();
+        }}
+      />
 
       {renderBody()}
 

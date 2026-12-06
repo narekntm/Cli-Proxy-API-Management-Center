@@ -17,7 +17,7 @@
 
 import type { AuthFileItem } from '@/types';
 
-export type AuthFileIdentityKind = 'email' | 'projectId' | 'fileName';
+export type AuthFileIdentityKind = 'note' | 'email' | 'projectId' | 'fileName';
 
 export type AuthFileIdentity = {
   /** 卡片主行。无任何身份线索时为空串——不伪造占位符。 */
@@ -49,14 +49,25 @@ export const stripJsonExtension = (name: string): string => {
 export const deriveAuthFileIdentity = (file: AuthFileItem): AuthFileIdentity => {
   const fullName = readIdentityText(file.name);
   const base = stripJsonExtension(fullName);
+  const note = readIdentityText(file.note);
   const email = readIdentityText(file.email);
   const projectId = readIdentityText(file.projectId);
 
-  const kind: AuthFileIdentityKind = email ? 'email' : projectId ? 'projectId' : 'fileName';
-  const primary = email || projectId || base;
+  const kind: AuthFileIdentityKind = note
+    ? 'note'
+    : email
+      ? 'email'
+      : projectId
+        ? 'projectId'
+        : 'fileName';
+  const primary = note || email || projectId || base;
 
   const secondary =
-    kind === 'fileName' || !base || base.toLowerCase() === primary.toLowerCase() ? null : base;
+    kind === 'note'
+      ? email || projectId || (base && base.toLowerCase() !== primary.toLowerCase() ? base : null)
+      : kind === 'fileName' || !base || base.toLowerCase() === primary.toLowerCase()
+        ? null
+        : base;
 
   return { primary, kind, secondary, fullName };
 };

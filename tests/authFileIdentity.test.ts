@@ -169,6 +169,23 @@ describe('deriveAuthFileIdentity', () => {
     ).toBe('-abc12345-user@example.com-team');
   });
 
+  test('leads with note when set and surfaces the real email as secondary', () => {
+    expect(
+      deriveAuthFileIdentity(
+        authFile({
+          name: 'team seat alpha.json',
+          email: 'alice.dev@example.com',
+          note: 'Team Seat Alpha',
+        })
+      )
+    ).toEqual({
+      primary: 'Team Seat Alpha',
+      kind: 'note',
+      secondary: 'alice.dev@example.com',
+      fullName: 'team seat alpha.json',
+    });
+  });
+
   test('handles an empty file name without inventing a placeholder', () => {
     expect(deriveAuthFileIdentity(authFile({ name: '', email: 'user@x.com' }))).toEqual({
       primary: 'user@x.com',

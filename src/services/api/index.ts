@@ -1,4 +1,5 @@
 export * from './client';
+export * from './analytics';
 export * from './apiCall';
 export * from './antigravitySubscription';
 export * from './apiKeyUsage';

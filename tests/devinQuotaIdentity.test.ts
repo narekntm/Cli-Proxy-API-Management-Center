@@ -49,6 +49,14 @@ describe('Devin quota identity', () => {
     );
     expect(getQuotaDisplayName({ ...devinFile('42'), account: 'secret' })).toBe('shared.json · 42');
     expect(getQuotaDisplayName({ ...devinFile(null), account: 'secret' })).toBe('shared.json');
+    expect(
+      getQuotaDisplayName({
+        name: 'team seat alpha.json',
+        provider: 'codex',
+        email: 'alice.dev@example.com',
+        note: 'Team Seat Alpha',
+      })
+    ).toBe('Team Seat Alpha · alice.dev@example.com');
   });
 
   test('does not merge same-name Devin identities or leak quota and email between them', () => {

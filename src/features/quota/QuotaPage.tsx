@@ -28,18 +28,25 @@ import { getQuotaCacheKey } from '@/utils/quota/identity';
 import { ProviderTabs } from '@/features/authFiles/components/ProviderTabs';
 import { QuotaHeader } from './components/QuotaHeader';
 import { QuotaCard } from './components/QuotaCard';
+import { QuotaLedger } from './components/QuotaLedger';
+import { QuotaLedgerSummary } from './components/QuotaLedgerSummary';
 import { QuotaTimeline } from './components/QuotaTimeline';
 import {
   CARD_ENTRANCE_BUDGET_MS,
   QUOTA_CARD_LAYOUT_KEY,
   QUOTA_COMPACT_COLUMNS,
   QUOTA_PAGE_SIZE,
+  QUOTA_SHOW_EMAILS_KEY,
   QUOTA_STACKED_COLUMNS,
   QUOTA_SORT_MODES,
   QUOTA_TAB_ORDER,
+  QUOTA_VIEW_MODES,
+  QUOTA_VIEW_MODE_KEY,
   type QuotaSortMode,
   type QuotaTabId,
+  type QuotaViewMode,
 } from './constants';
+import { buildProviderLedgerSummaries } from './ledgerModel';
 import {
   buildTabCounts,
   canRefreshQuotaAfterList,
@@ -51,6 +58,7 @@ import {
   type QuotaFileEntry,
 } from './logic';
 import { nextRecoveryMs } from './resetSchedule';
+import { evaluateSmartQuota } from './smartSort';
 import { QUOTA_ADAPTERS, getQuotaSetter, type QuotaCardState } from './providers';
 import {
   codexCreditOverageKey,
@@ -72,6 +80,29 @@ const SKELETON_CARD_COUNT = 6;
  */
 const displayNameFor = (name: string) => name;
 
+const readStoredViewMode = (): QuotaViewMode => {
+  if (typeof window === 'undefined') return 'ledger';
+  try {
+    const raw = window.localStorage.getItem(QUOTA_VIEW_MODE_KEY);
+    if (raw === 'cards' || raw === 'ledger') return raw;
+  } catch {
+    // ignore storage failures
+  }
+  return 'ledger';
+};
+
+const readStoredShowEmails = (): boolean => {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(QUOTA_SHOW_EMAILS_KEY);
+    if (raw === 'false') return false;
+    if (raw === 'true') return true;
+  } catch {
+    // ignore storage failures
+  }
+  return true;
+};
+
 export function QuotaPage() {
   const { t } = useTranslation();
   const connectionStatus = useAuthStore((state) => state.connectionStatus);
@@ -82,8 +113,11 @@ export function QuotaPage() {
   const [error, setError] = useState('');
   const [tab, setTab] = useState<QuotaTabId>(() => readQuotaUiState()?.tab ?? 'all');
   const [sortMode, setSortMode] = useState<QuotaSortMode>(
-    () => readQuotaUiState()?.sortMode ?? 'default'
+    () => readQuotaUiState()?.sortMode ?? 'smart'
   );
+  const [viewMode, setViewMode] = useState<QuotaViewMode>(readStoredViewMode);
+  const [showEmails, setShowEmails] = useState<boolean>(readStoredShowEmails);
+  const [showSecondaryClaude, setShowSecondaryClaude] = useState(false);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [layout, setLayout] = useState<CardLayout>(() => readCardLayout(QUOTA_CARD_LAYOUT_KEY));
@@ -185,8 +219,9 @@ export function QuotaPage() {
 
   // 只在「最快恢复优先」下订阅分钟时钟。默认序下不门控的话，pageItems 每分钟
   // 换一次身份，会反复空转下面那个「刷新本页额度」的 loading 下降沿 effect。
-  const tick = useNow(sortMode !== 'default');
+  const tick = useNow(sortMode !== 'default' || viewMode === 'ledger');
   const sortNow = sortMode === 'default' ? 0 : tick;
+  const ledgerNow = tick;
 
   const entries = useMemo(() => classifyQuotaFiles(files), [files]);
   const tabCounts = useMemo(() => buildTabCounts(entries), [entries]);
@@ -211,10 +246,22 @@ export function QuotaPage() {
     (entry: QuotaFileEntry) => nextRecoveryMs(entry.type, getQuota(entry), sortNow),
     [getQuota, sortNow]
   );
-  // 排序在分页之前：否则「最快恢复」只在当前页内成立。
+  const resolveSmartSignal = useCallback(
+    (entry: QuotaFileEntry) => evaluateSmartQuota(entry, getQuota(entry), sortNow),
+    [getQuota, sortNow]
+  );
+  // 排序在分页之前：否则「最快恢复 / 智能容量」只在当前页内成立。
   const sortedEntries = useMemo(
-    () => sortQuotaEntries(filteredEntries, sortMode, resolveNextRecovery),
-    [filteredEntries, sortMode, resolveNextRecovery]
+    () => sortQuotaEntries(filteredEntries, sortMode, resolveNextRecovery, resolveSmartSignal),
+    [filteredEntries, sortMode, resolveNextRecovery, resolveSmartSignal]
+  );
+  // 汇总条中的分段顺序与 Ledger 保持一致（按组内 Smart / Soonest 排序）。
+  const sortedSummaryEntries = useMemo(
+    () =>
+      viewMode === 'ledger'
+        ? sortQuotaEntries(entries, sortMode, resolveNextRecovery, resolveSmartSignal)
+        : entries,
+    [entries, sortMode, resolveNextRecovery, resolveSmartSignal, viewMode]
   );
 
   const { pageItems, currentPage, totalPages } = useMemo(
@@ -239,6 +286,28 @@ export function QuotaPage() {
     writeCardLayout(QUOTA_CARD_LAYOUT_KEY, next);
   }, []);
 
+  const handleViewModeChange = useCallback((next: string) => {
+    const mode: QuotaViewMode = next === 'cards' ? 'cards' : 'ledger';
+    setViewMode(mode);
+    try {
+      window.localStorage.setItem(QUOTA_VIEW_MODE_KEY, mode);
+    } catch {
+      // ignore storage failures
+    }
+  }, []);
+
+  const handleToggleShowEmails = useCallback(() => {
+    setShowEmails((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(QUOTA_SHOW_EMAILS_KEY, String(next));
+      } catch {
+        // ignore storage failures
+      }
+      return next;
+    });
+  }, []);
+
   const toggleExpandedCard = useCallback((key: string) => {
     setExpandedCards((previous) => {
       const next = new Set(previous);
@@ -251,6 +320,23 @@ export function QuotaPage() {
     () =>
       QUOTA_SORT_MODES.map((mode) => ({ value: mode, label: t(`quota_management.sort_${mode}`) })),
     [t]
+  );
+
+  const viewModeOptions = useMemo(
+    () =>
+      QUOTA_VIEW_MODES.map((mode) => ({
+        value: mode,
+        label: t(`quota_management.view_${mode}`),
+      })),
+    [t]
+  );
+
+  const ledgerSummaries = useMemo(
+    () =>
+      viewMode === 'ledger'
+        ? buildProviderLedgerSummaries(sortedSummaryEntries, getQuota, ledgerNow, t)
+        : [],
+    [sortedSummaryEntries, getQuota, ledgerNow, t, viewMode]
   );
 
   const { loadedCount, attentionCount } = useMemo(() => {
@@ -322,9 +408,55 @@ export function QuotaPage() {
         disableControls
       )
     ) {
-      void loadQuota(pageItems);
+      void loadQuota(viewMode === 'ledger' ? sortedEntries : pageItems);
     }
-  }, [disableControls, error, filesGeneration, loading, loadQuota, pageItems, sessionGeneration]);
+  }, [
+    disableControls,
+    error,
+    filesGeneration,
+    loading,
+    loadQuota,
+    pageItems,
+    sessionGeneration,
+    sortedEntries,
+    viewMode,
+  ]);
+
+  // In Ledger view, auto-load idle credentials once per session so pool summaries populate immediately.
+  const ledgerAutoLoadedRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (
+      viewMode !== 'ledger' ||
+      disableControls ||
+      loading ||
+      batchLoading ||
+      Boolean(error) ||
+      filesGeneration !== sessionGeneration ||
+      entries.length === 0
+    ) {
+      return;
+    }
+    if (ledgerAutoLoadedRef.current === sessionGeneration) return;
+    const idleEntries = entries.filter((entry) => {
+      const status = getQuota(entry)?.status ?? 'idle';
+      return status === 'idle' && !entry.file.disabled;
+    });
+    ledgerAutoLoadedRef.current = sessionGeneration;
+    if (idleEntries.length > 0) {
+      void loadQuota(idleEntries);
+    }
+  }, [
+    batchLoading,
+    disableControls,
+    entries,
+    error,
+    filesGeneration,
+    getQuota,
+    loading,
+    loadQuota,
+    sessionGeneration,
+    viewMode,
+  ]);
 
   useDevinQuotaAutoLoad(
     pageItems,
@@ -393,11 +525,13 @@ export function QuotaPage() {
         attentionCount={attentionCount}
         refreshing={loading || batchLoading}
         disableControls={disableControls}
+        showEmails={viewMode === 'ledger' ? showEmails : undefined}
+        onToggleShowEmails={viewMode === 'ledger' ? handleToggleShowEmails : undefined}
         onRefreshPage={handleRefreshPage}
       />
 
       <section className={styles.workbench}>
-        {/* 提供商导航与搜索工具栏分层，避免不同控件争夺视觉焦点。 */}
+        {/* 提供商导航与视图切换：Ledger 下把模式下拉直接挂在 tabsRow 右侧。 */}
         <div className={styles.tabsRow} data-reveal>
           <ProviderTabs
             types={TAB_IDS}
@@ -406,53 +540,89 @@ export function QuotaPage() {
             resolvedTheme={resolvedTheme}
             onChange={handleTabChange}
           />
-        </div>
-
-        <div className={styles.toolbar}>
-          <div className={styles.search}>
-            <IconSearch size={16} className={styles.searchIcon} aria-hidden="true" />
-            <input
-              ref={searchInputRef}
-              className={styles.searchInput}
-              type="search"
-              value={search}
-              onChange={(event) => handleSearchChange(event.target.value)}
-              placeholder={t('quota_management.search_placeholder')}
-              aria-label={t('quota_management.search_label')}
-            />
-            {search && (
-              <button
-                type="button"
-                className={styles.clearSearch}
-                aria-label={t('quota_management.search_clear')}
-                title={t('quota_management.search_clear')}
-                onClick={() => {
-                  handleSearchChange('');
-                  searchInputRef.current?.focus();
-                }}
-              >
-                <IconX size={14} aria-hidden="true" />
-              </button>
+          <div className={styles.tabsRightControls}>
+            {viewMode === 'ledger' && (
+              <div className={styles.sort}>
+                <Select
+                  value={sortMode}
+                  options={sortOptions}
+                  onChange={handleSortModeChange}
+                  ariaLabel={t('quota_management.sort_label')}
+                  size="sm"
+                />
+              </div>
             )}
-          </div>
-          <div className={styles.viewControls}>
-            <div className={styles.sort}>
+            <div className={styles.viewModeSelect}>
               <Select
-                value={sortMode}
-                options={sortOptions}
-                onChange={handleSortModeChange}
-                ariaLabel={t('quota_management.sort_label')}
+                value={viewMode}
+                options={viewModeOptions}
+                onChange={handleViewModeChange}
+                ariaLabel={t('quota_management.view_mode_label')}
                 size="sm"
               />
             </div>
-            <CardLayoutSwitch value={layout} onChange={handleLayoutChange} />
           </div>
         </div>
+
+        {viewMode === 'cards' && (
+          <div className={styles.toolbar}>
+            <div className={styles.search}>
+              <IconSearch size={16} className={styles.searchIcon} aria-hidden="true" />
+              <input
+                ref={searchInputRef}
+                className={styles.searchInput}
+                type="search"
+                value={search}
+                onChange={(event) => handleSearchChange(event.target.value)}
+                placeholder={t('quota_management.search_placeholder')}
+                aria-label={t('quota_management.search_label')}
+              />
+              {search && (
+                <button
+                  type="button"
+                  className={styles.clearSearch}
+                  aria-label={t('quota_management.search_clear')}
+                  title={t('quota_management.search_clear')}
+                  onClick={() => {
+                    handleSearchChange('');
+                    searchInputRef.current?.focus();
+                  }}
+                >
+                  <IconX size={14} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            <div className={styles.viewControls}>
+              <div className={styles.sort}>
+                <Select
+                  value={sortMode}
+                  options={sortOptions}
+                  onChange={handleSortModeChange}
+                  ariaLabel={t('quota_management.sort_label')}
+                  size="sm"
+                />
+              </div>
+              <CardLayoutSwitch value={layout} onChange={handleLayoutChange} />
+            </div>
+          </div>
+        )}
 
         {error && (
           <div className={styles.errorBanner} role="alert">
             {error}
           </div>
+        )}
+
+        {viewMode === 'ledger' && !loading && ledgerSummaries.length > 0 && (
+          <QuotaLedgerSummary
+            summaries={ledgerSummaries}
+            activeTab={tab}
+            resolvedTheme={resolvedTheme}
+            nowMs={ledgerNow}
+            showSecondaryClaude={showSecondaryClaude}
+            onToggleSecondaryClaude={() => setShowSecondaryClaude((prev) => !prev)}
+            onSelectTab={handleTabChange}
+          />
         )}
 
         {loading ? (
@@ -489,6 +659,19 @@ export function QuotaPage() {
               )
             }
           />
+        ) : viewMode === 'ledger' ? (
+          <QuotaLedger
+            entries={sortedEntries}
+            getQuota={getQuota}
+            nowMs={ledgerNow}
+            canRefresh={canUseActions}
+            resettingQuotaName={resettingQuotaName}
+            showEmails={showEmails}
+            showSecondaryClaude={showSecondaryClaude}
+            sortMode={sortMode}
+            onRefresh={(entry) => void refreshQuota(entry.file, QUOTA_ADAPTERS[entry.type])}
+            onReset={(entry) => resetQuota(entry.file, QUOTA_ADAPTERS[entry.type])}
+          />
         ) : (
           // One container for every layout, so switching layouts never remounts the cards.
           <StackedColumns
@@ -503,7 +686,7 @@ export function QuotaPage() {
           />
         )}
 
-        {!loading && filteredEntries.length > QUOTA_PAGE_SIZE && (
+        {viewMode === 'cards' && !loading && filteredEntries.length > QUOTA_PAGE_SIZE && (
           <div className={styles.pagination}>
             <Button
               variant="secondary"
@@ -531,13 +714,15 @@ export function QuotaPage() {
           </div>
         )}
 
-        {/* 时间线只比较当前页凭证，避免大量凭证一次性生成无界泳道。 */}
-        <QuotaTimeline
-          entries={pageItems}
-          quotaFor={getQuota}
-          displayNameFor={displayNameFor}
-          resolvedTheme={resolvedTheme}
-        />
+        {/* 时间线在 Cards 视图下展示；Ledger 视图保持精简账本。 */}
+        {viewMode === 'cards' && (
+          <QuotaTimeline
+            entries={pageItems}
+            quotaFor={getQuota}
+            displayNameFor={displayNameFor}
+            resolvedTheme={resolvedTheme}
+          />
+        )}
       </section>
     </div>
   );

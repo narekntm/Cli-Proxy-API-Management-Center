@@ -23,6 +23,7 @@ import {
 import { MainRoutes } from '@/router/MainRoutes';
 import { authFilesApi, pluginsApi } from '@/services/api';
 import {
+  IconSidebarAnalytics,
   IconSidebarAuthFiles,
   IconSidebarConfig,
   IconSidebarDashboard,
@@ -67,6 +68,7 @@ const sidebarIcons: Record<string, ReactNode> = {
   authFiles: <IconSidebarAuthFiles size={18} />,
   oauth: <IconSidebarOauth size={18} />,
   quota: <IconSidebarQuota size={18} />,
+  analytics: <IconSidebarAnalytics size={18} />,
   routing: <IconSidebarRouting size={18} />,
   plugins: <IconSidebarPlugins size={18} />,
   config: <IconSidebarConfig size={18} />,
@@ -671,6 +673,12 @@ export function MainLayout() {
       id: 'observe',
       labelKey: 'nav_groups.observe',
       items: [
+        {
+          path: '/analytics',
+          labelKey: 'nav.analytics',
+          metaKey: 'nav_meta.analytics',
+          icon: sidebarIcons.analytics,
+        },
         {
           path: '/quota',
           labelKey: 'nav.quota_management',
