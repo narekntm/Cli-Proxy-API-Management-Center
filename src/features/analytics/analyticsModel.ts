@@ -27,10 +27,10 @@ const PROVIDER_DISPLAY_LABELS: Record<string, string> = {
 };
 
 const PLAN_BADGE_LABELS: Record<string, string> = {
-  max20: 'Max 20x',
-  plan_max20: 'Max 20x',
-  max5: 'Max 5x',
-  plan_max5: 'Max 5x',
+  max20: 'Ultra',
+  plan_max20: 'Ultra',
+  max5: 'Max',
+  plan_max5: 'Max',
   max: 'Max',
   plan_max: 'Max',
   pro: 'Pro',

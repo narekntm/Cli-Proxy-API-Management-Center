@@ -124,9 +124,9 @@ describe('analyticsModel formatting', () => {
   });
 
   test('formats plan badges and provider display labels consistently', () => {
-    expect(formatPlanBadge('max5')).toBe('Max 5x');
-    expect(formatPlanBadge('max20')).toBe('Max 20x');
-    expect(formatPlanBadge('plan_max20')).toBe('Max 20x');
+    expect(formatPlanBadge('max5')).toBe('Max');
+    expect(formatPlanBadge('max20')).toBe('Ultra');
+    expect(formatPlanBadge('plan_max20')).toBe('Ultra');
     expect(formatPlanBadge('pro')).toBe('Pro');
     expect(formatPlanBadge('team')).toBe('Team');
     expect(formatPlanBadge('plus')).toBe('Plus');
