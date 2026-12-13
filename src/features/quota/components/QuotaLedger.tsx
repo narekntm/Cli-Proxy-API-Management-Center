@@ -210,57 +210,64 @@ function QuotaLedgerRow(props: QuotaLedgerRowProps) {
             <Skeleton height={34} rounded={6} />
             <Skeleton height={34} rounded={6} />
           </div>
-        ) : status === 'error' && quota ? (
+        ) : status === 'error' && quota && rowModel.windows.length === 0 ? (
           <div className={styles.errorCell} role="alert">
             <QuotaErrorMessage quota={quota} i18nPrefix={adapter.i18nPrefix} />
           </div>
         ) : status === 'idle' ? (
           <div className={styles.idleCell}>{t(`${adapter.i18nPrefix}.idle`)}</div>
         ) : (
-          <div className={styles.metricsGrid}>
-            {rowModel.windows.map((metric) => (
-              <QuotaLedgerMetricCell
-                key={metric.id}
-                metric={metric}
-                nowMs={nowMs}
-                locale={locale}
-                dimmed={Boolean(metric.muted && !showSecondaryClaude)}
-              />
-            ))}
-            {rowModel.manualResets && (
-              <div className={styles.manualResetsCell}>
-                <div className={styles.metricLabel}>
-                  {t('quota_management.ledger_manual_resets')}
-                </div>
-                <div className={styles.manualResetsCount}>
-                  <strong>{rowModel.manualResets.availableCount}</strong>{' '}
-                  <span>{t('quota_management.ledger_available')}</span>
-                </div>
-                <div className={styles.metricReset}>
-                  {manualResetDisplay ? (
-                    <>
-                      <span className={styles.resetAbsolute}>
-                        {t('codex_quota.reset_credit_number', { index: 1 })}
-                      </span>
-                      <span className={styles.resetDot} aria-hidden="true">
-                        ·
-                      </span>
-                      {manualResetDisplay.relative && (
-                        <span className={styles.resetRelative}>{manualResetDisplay.relative}</span>
-                      )}
-                      {manualResetDisplay.relative && (
+          <div className={styles.metricsWrap}>
+            <div className={styles.metricsGrid}>
+              {rowModel.windows.map((metric) => (
+                <QuotaLedgerMetricCell
+                  key={metric.id}
+                  metric={metric}
+                  nowMs={nowMs}
+                  locale={locale}
+                  dimmed={Boolean(metric.muted && !showSecondaryClaude)}
+                />
+              ))}
+              {rowModel.manualResets && (
+                <div className={styles.manualResetsCell}>
+                  <div className={styles.metricLabel}>
+                    {t('quota_management.ledger_manual_resets')}
+                  </div>
+                  <div className={styles.manualResetsCount}>
+                    <strong>{rowModel.manualResets.availableCount}</strong>{' '}
+                    <span>{t('quota_management.ledger_available')}</span>
+                  </div>
+                  <div className={styles.metricReset}>
+                    {manualResetDisplay ? (
+                      <>
+                        <span className={styles.resetAbsolute}>
+                          {t('codex_quota.reset_credit_number', { index: 1 })}
+                        </span>
                         <span className={styles.resetDot} aria-hidden="true">
                           ·
                         </span>
-                      )}
-                      <span className={styles.resetAbsolute}>{manualResetDisplay.absolute}</span>
-                    </>
-                  ) : (
-                    <span className={styles.resetAbsolute}>—</span>
-                  )}
+                        {manualResetDisplay.relative && (
+                          <span className={styles.resetRelative}>{manualResetDisplay.relative}</span>
+                        )}
+                        {manualResetDisplay.relative && (
+                          <span className={styles.resetDot} aria-hidden="true">
+                            ·
+                          </span>
+                        )}
+                        <span className={styles.resetAbsolute}>{manualResetDisplay.absolute}</span>
+                      </>
+                    ) : (
+                      <span className={styles.resetAbsolute}>—</span>
+                    )}
+                  </div>
                 </div>
+              )}
+            </div>
+            {status === 'error' && quota ? (
+              <div className={styles.cachedErrorNote} role="status">
+                <QuotaErrorMessage quota={quota} i18nPrefix={adapter.i18nPrefix} />
               </div>
-            )}
+            ) : null}
           </div>
         )}
       </div>

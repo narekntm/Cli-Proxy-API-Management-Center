@@ -58,6 +58,7 @@ export type LedgerSegment = {
   key: string;
   remainingPercent: number | null;
   label: string;
+  weight: number;
 };
 
 export type LedgerProviderSummary = {
@@ -67,6 +68,8 @@ export type LedgerProviderSummary = {
   metricLabel: string;
   totalRemainingPercent: number | null;
   maxPercent: number;
+  weightedRemainingPercent: number | null;
+  hasWeightedTiers: boolean;
   segments: LedgerSegment[];
   soonestResetAtMs: number | null;
   secondarySummary?: {
@@ -162,13 +165,15 @@ export function extractLedgerRow(
       });
 
       const ordered: LedgerWindowMetric[] = [];
-      if (fable) {
+      if (sevenDay) {
+        ordered.push(toMetric(sevenDay));
+        if (fiveHour) ordered.push(toMetric(fiveHour));
+        if (fable) ordered.push(toMetric(fable));
+      } else if (fable) {
         ordered.push(toMetric(fable));
         if (fiveHour) ordered.push(toMetric(fiveHour));
-        if (sevenDay) ordered.push(toMetric(sevenDay, true));
-      } else {
-        if (sevenDay) ordered.push(toMetric(sevenDay));
-        if (fiveHour) ordered.push(toMetric(fiveHour));
+      } else if (fiveHour) {
+        ordered.push(toMetric(fiveHour));
       }
       if (ordered.length === 0) {
         for (const w of rawWindows.slice(0, 3)) {
@@ -447,6 +452,30 @@ const defaultMetricLabel = (type: QuotaProviderType, t: TFunction): string => {
   }
 };
 
+export function resolveLedgerCapacityWeight(
+  entry: QuotaFileEntry,
+  quota: QuotaCardState | undefined
+): number {
+  if (entry.type === 'claude') {
+    const state = quota as ClaudeQuotaState | undefined;
+    const planType = typeof state?.planType === 'string' ? state.planType.trim().toLowerCase() : '';
+    if (planType === 'plan_max20') return 20;
+    if (planType === 'plan_max5' || planType === 'plan_max') return 5;
+    if (planType === 'plan_pro' || planType === 'plan_free') return 1;
+
+    const rawTier = entry.file['rate_limit_tier'] ?? entry.file['rateLimitTier'];
+    const tier = typeof rawTier === 'string' ? rawTier.trim().toLowerCase() : '';
+    if (tier.includes('max_20x')) return 20;
+    if (tier.includes('max_5x')) return 5;
+
+    const rawOrg = entry.file['organization_type'] ?? entry.file['organizationType'];
+    const org = typeof rawOrg === 'string' ? rawOrg.trim().toLowerCase() : '';
+    if (org === 'claude_max') return 5;
+  }
+
+  return 1;
+}
+
 export function buildProviderLedgerSummaries(
   entries: readonly QuotaFileEntry[],
   getQuota: (entry: QuotaFileEntry) => QuotaCardState | undefined,
@@ -469,10 +498,11 @@ export function buildProviderLedgerSummaries(
     let loadedCount = 0;
     let primarySum = 0;
     let primarySamples = 0;
+    let totalWeight = 0;
     let metricLabel = '';
     let soonestResetAtMs: number | null = null;
-    let secondarySum = 0;
-    let secondarySamples = 0;
+    let secondaryWeightedSum = 0;
+    let secondaryWeightTotal = 0;
     let secondaryLabel = '';
 
     const segments: LedgerSegment[] = [];
@@ -482,6 +512,8 @@ export function buildProviderLedgerSummaries(
       const row = extractLedgerRow(entry, quota, t);
       const primaryWindow = row.windows[0];
       const isLoaded = quota?.status === 'success' && row.windows.length > 0;
+      const weight = resolveLedgerCapacityWeight(entry, quota);
+      totalWeight += weight;
 
       if (isLoaded) loadedCount += 1;
 
@@ -490,7 +522,7 @@ export function buildProviderLedgerSummaries(
           metricLabel = primaryWindow.label;
         }
         if (primaryWindow.remainingPercent !== null) {
-          primarySum += primaryWindow.remainingPercent;
+          primarySum += primaryWindow.remainingPercent * weight;
           primarySamples += 1;
         }
         if (
@@ -503,11 +535,11 @@ export function buildProviderLedgerSummaries(
       }
 
       if (type === 'claude') {
-        const mutedSevenDay = row.windows.find((w) => w.id === 'seven-day' && w.muted);
-        if (mutedSevenDay && mutedSevenDay.remainingPercent !== null) {
-          secondarySum += mutedSevenDay.remainingPercent;
-          secondarySamples += 1;
-          if (!secondaryLabel) secondaryLabel = mutedSevenDay.label;
+        const fableWindow = row.windows.find((w) => w.id === 'seven-day-fable' && w !== primaryWindow);
+        if (fableWindow && fableWindow.remainingPercent !== null) {
+          secondaryWeightedSum += fableWindow.remainingPercent * weight;
+          secondaryWeightTotal += weight;
+          if (!secondaryLabel) secondaryLabel = fableWindow.label;
         }
       }
 
@@ -515,25 +547,35 @@ export function buildProviderLedgerSummaries(
         key: `${entry.type}:${getQuotaCacheKey(entry.file)}`,
         remainingPercent: primaryWindow?.remainingPercent ?? null,
         label: entry.file.note?.trim() || entry.file.email?.trim() || entry.file.name,
+        weight,
       });
     }
 
-    const maxPercent = groupEntries.length * 100;
+    const maxPercent = Math.round(totalWeight * 100);
+    const totalRemainingPercent = primarySamples > 0 ? Math.round(primarySum) : null;
+    const weightedRemainingPercent =
+      totalRemainingPercent !== null && maxPercent > 0
+        ? Math.min(100, Math.max(0, Math.round((totalRemainingPercent / maxPercent) * 100)))
+        : null;
+    const hasWeightedTiers = segments.some((seg) => seg.weight !== 1);
+
     summaries.push({
       type,
       credentialCount: groupEntries.length,
       loadedCount,
       metricLabel: metricLabel || defaultMetricLabel(type, t),
-      totalRemainingPercent: primarySamples > 0 ? Math.round(primarySum) : null,
+      totalRemainingPercent,
       maxPercent,
+      weightedRemainingPercent,
+      hasWeightedTiers,
       segments,
       soonestResetAtMs,
       secondarySummary:
-        secondarySamples > 0
+        secondaryWeightTotal > 0
           ? {
-              label: secondaryLabel || t('claude_quota.seven_day_window'),
-              totalRemainingPercent: Math.round(secondarySum),
-              maxPercent,
+              label: secondaryLabel || t('claude_quota.seven_day_fable'),
+              totalRemainingPercent: Math.round(secondaryWeightedSum / secondaryWeightTotal),
+              maxPercent: 100,
             }
           : undefined,
     });

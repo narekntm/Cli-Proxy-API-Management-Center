@@ -130,6 +130,9 @@ export function sortQuotaEntries(
       group.sort((a, b) => {
         if (b.signal.tier !== a.signal.tier) return b.signal.tier - a.signal.tier;
         if (b.signal.score !== a.signal.score) return b.signal.score - a.signal.score;
+        if (b.signal.recoveryScore !== a.signal.recoveryScore) {
+          return b.signal.recoveryScore - a.signal.recoveryScore;
+        }
         return a.index - b.index;
       });
       for (const item of group) {

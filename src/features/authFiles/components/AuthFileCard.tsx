@@ -31,6 +31,10 @@ import {
 } from '@/features/authFiles/constants';
 import { deriveAuthFileIdentity } from '@/features/authFiles/identity';
 import { resolveAuthFileQuotaType } from '@/features/authFiles/logic';
+import {
+  formatAuthFileStatusMessage,
+  formatAuthFileStatusTooltip,
+} from '@/features/authFiles/statusMessage';
 import type { AuthFileStatusBarData } from '@/features/authFiles/hooks/useAuthFilesStatusBarCache';
 import { AuthFileQuotaSection } from '@/features/authFiles/components/AuthFileQuotaSection';
 import { InfoTip } from '@/components/ui/Tooltip';
@@ -111,6 +115,9 @@ export function AuthFileCard(props: AuthFileCardProps) {
     statusBarDataFromRecentRequests(file.recentRequests ?? []);
 
   const rawStatusMessage = getAuthFileStatusMessage(file);
+  const formattedStatus = rawStatusMessage
+    ? formatAuthFileStatusMessage(rawStatusMessage, t)
+    : null;
   const hasStatusWarning = hasAuthFileStatusWarning(file);
   // Only the backend's sign-in verdict earns a prompt. Its technical reason (the status
   // message) moves into the prompt's tip instead of a second warning above it.
@@ -190,10 +197,17 @@ export function AuthFileCard(props: AuthFileCardProps) {
         </p>
       )}
 
-      {showStatusWarning && (
+      {showStatusWarning && formattedStatus && (
         <div className={styles.warning} title={rawStatusMessage}>
           <IconInfo className={styles.warningIcon} size={14} />
-          <span>{rawStatusMessage}</span>
+          <div className={styles.warningBody}>
+            {formattedStatus.label && (
+              <span className={styles.warningTitle}>{formattedStatus.label}</span>
+            )}
+            {formattedStatus.detail && (
+              <span className={styles.warningDetail}>{formattedStatus.detail}</span>
+            )}
+          </div>
         </div>
       )}
 
@@ -203,7 +217,9 @@ export function AuthFileCard(props: AuthFileCardProps) {
             <span className={styles.signInDot} aria-hidden="true" />
             {signInLabel}
           </span>
-          {rawStatusMessage && <InfoTip content={rawStatusMessage} label={signInLabel} />}
+          {formattedStatus && (
+            <InfoTip content={formatAuthFileStatusTooltip(formattedStatus)} label={signInLabel} />
+          )}
           <button
             type="button"
             className={styles.signInAction}

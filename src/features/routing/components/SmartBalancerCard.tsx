@@ -26,16 +26,23 @@ function getBandStyle(band: BalancerBand): string {
       return styles.bandExpiring;
     case 'active':
       return styles.bandActive;
-    case 'fallback':
-      return styles.bandFallback;
+    case 'low_5h':
     case 'cooldown_5h':
       return styles.bandCooldown;
+    case 'fallback':
+      return styles.bandFallback;
     case 'weekly_done':
     case 'disabled':
     case 'unknown':
     default:
       return styles.bandExhausted;
   }
+}
+
+function formatCooldownShort(seconds: number): string {
+  if (seconds >= 3600) return `${Math.ceil(seconds / 3600)}h`;
+  if (seconds >= 60) return `${Math.ceil(seconds / 60)}m`;
+  return `${Math.max(1, seconds)}s`;
 }
 
 function formatPct(value: number | null): string {
@@ -90,6 +97,7 @@ export function SmartBalancerCard({ connected, nowMs, onSynced }: SmartBalancerC
   const handleConfigPatch = async (patch: {
     enabled?: boolean;
     personalPlusFallback?: boolean;
+    claudeProFallback?: boolean;
     maxWeightRatio?: number;
   }) => {
     if (busy) return;
@@ -144,6 +152,8 @@ export function SmartBalancerCard({ connected, nowMs, onSynced }: SmartBalancerC
         return t('routing.smart_balancer_band_expiring');
       case 'active':
         return t('routing.smart_balancer_band_active');
+      case 'low_5h':
+        return t('routing.smart_balancer_band_low_5h');
       case 'fallback':
         return t('routing.smart_balancer_band_fallback');
       case 'cooldown_5h':
@@ -239,6 +249,27 @@ export function SmartBalancerCard({ connected, nowMs, onSynced }: SmartBalancerC
             </span>
           </button>
 
+          {status.accounts.filter((a) => a.provider === 'claude' && !a.disabled).length > 1 ? (
+            <button
+              type="button"
+              className={`${styles.toggleBtn} ${
+                status.config.claudeProFallback !== false ? styles.toggleBtnPrimary : ''
+              }`}
+              disabled={busy}
+              onClick={() =>
+                void handleConfigPatch({
+                  claudeProFallback: status.config.claudeProFallback === false,
+                })
+              }
+            >
+              <span>
+                {status.config.claudeProFallback !== false
+                  ? t('routing.smart_balancer_pro_fallback_on')
+                  : t('routing.smart_balancer_pro_fallback_off')}
+              </span>
+            </button>
+          ) : null}
+
           <div
             className={styles.ratioGroup}
             role="group"
@@ -304,8 +335,23 @@ export function SmartBalancerCard({ connected, nowMs, onSynced }: SmartBalancerC
                     </span>
                   </td>
                   <td>
-                    <span className={`${styles.bandPill} ${getBandStyle(account.band)}`}>
-                      {getBandLabel(account)}
+                    <span className={styles.bandCell}>
+                      <span className={`${styles.bandPill} ${getBandStyle(account.band)}`}>
+                        {getBandLabel(account)}
+                      </span>
+                      {account.tier === 3 &&
+                      account.modelCooldowns &&
+                      account.modelCooldowns.length > 0 ? (
+                        <span
+                          className={styles.modelCooldownPill}
+                          title={t('routing.smart_balancer_model_cooldown_title')}
+                        >
+                          {account.modelCooldowns
+                            .slice(0, 2)
+                            .map((cd) => `${cd.model} ${formatCooldownShort(cd.remainingSeconds)}`)
+                            .join(', ')}
+                        </span>
+                      ) : null}
                     </span>
                   </td>
                   <td className={styles.numCol}>{formatPct(account.weeklyRemaining)}</td>

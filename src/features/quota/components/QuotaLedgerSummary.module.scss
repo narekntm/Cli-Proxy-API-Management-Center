@@ -132,6 +132,14 @@
   color: var(--text-tertiary);
 }
 
+.heroShare {
+  font-family: $font-mono;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
 .segments {
   display: flex;
   align-items: center;

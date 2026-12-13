@@ -6,6 +6,7 @@ import {
   extractLedgerRow,
   maskEmailText,
 } from '@/features/quota/ledgerModel';
+import { buildClaudeQuotaFallbackFromSignals } from '@/features/quota/providers/claude/data';
 import type { QuotaFileEntry } from '@/features/quota/logic';
 import type { QuotaCardState } from '@/features/quota/providers';
 
@@ -23,7 +24,7 @@ describe('maskEmailText', () => {
 });
 
 describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
-  test('orders Claude Fable 5 first, 5-hour second, and muted 7-day third with pool sum', () => {
+  test('orders Claude 7-day overall first, 5-hour second, and model-scoped Fable 5 third with apples-to-apples pool sum', () => {
     const now = Date.UTC(2026, 11, 6, 10, 0, 0);
     const entries: QuotaFileEntry[] = [
       { type: 'claude', file: { name: 'a.json', type: 'claude', email: 'a@example.com' } },
@@ -78,13 +79,6 @@ describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
               resetLabel: '12/12, 23:00',
               resetAtMs: now + 43_200_000,
             },
-            {
-              id: 'seven-day-fable',
-              label: '7-day Fable 5',
-              usedPercent: 49,
-              resetLabel: '12/12, 23:00',
-              resetAtMs: now + 43_200_000,
-            },
           ],
         } as ClaudeQuotaState,
       ],
@@ -92,9 +86,9 @@ describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
 
     const rowA = extractLedgerRow(entries[0], quotas.get('a.json'), t);
     expect(rowA.windows.map((w) => [w.id, w.remainingPercent, Boolean(w.muted)])).toEqual([
-      ['seven-day-fable', 58, false],
+      ['seven-day', 79, false],
       ['five-hour', 100, false],
-      ['seven-day', 79, true],
+      ['seven-day-fable', 58, false],
     ]);
 
     const summaries = buildProviderLedgerSummaries(entries, (e) => quotas.get(e.file.name), now, t);
@@ -103,14 +97,14 @@ describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
       type: 'claude',
       credentialCount: 2,
       loadedCount: 2,
-      metricLabel: '7-day Fable 5',
-      totalRemainingPercent: 109,
+      metricLabel: '7-day limit',
+      totalRemainingPercent: 154,
       maxPercent: 200,
       soonestResetAtMs: now + 43_200_000,
       secondarySummary: {
-        label: '7-day limit',
-        totalRemainingPercent: 154,
-        maxPercent: 200,
+        label: '7-day Fable 5',
+        totalRemainingPercent: 58,
+        maxPercent: 100,
       },
     });
   });
@@ -189,5 +183,151 @@ describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
         resetAtMs: now + 3_600_000,
       }),
     ]);
+  });
+
+  test('reconstructs Claude quota from passive credential signals on 429 and projects elapsed resets', () => {
+    const now = Date.UTC(2026, 11, 7, 12, 30, 0);
+    const future7d = Math.floor((now + 48 * 3600_000) / 1000);
+    const past5h = Math.floor((now - 10 * 60_000) / 1000);
+    const data = buildClaudeQuotaFallbackFromSignals(
+      {
+        name: 'claude-max.json',
+        provider: 'claude',
+        rate_limit_tier: 'default_claude_max_5x',
+        organization_type: 'claude_max',
+        quota: {
+          observed_at: new Date(now - 2 * 3600_000).toISOString(),
+          signals: {
+            'Anthropic-Ratelimit-Unified-5h-Utilization': '0.45',
+            'Anthropic-Ratelimit-Unified-5h-Reset': String(past5h),
+            'Anthropic-Ratelimit-Unified-7d-Utilization': '0.22',
+            'Anthropic-Ratelimit-Unified-7d-Reset': String(future7d),
+          },
+        },
+      },
+      t,
+      now
+    );
+
+    expect(data).not.toBeNull();
+    expect(data?.planType).toBe('plan_max5');
+    const w5h = data?.windows.find((w) => w.id === 'five-hour');
+    const w7d = data?.windows.find((w) => w.id === 'seven-day');
+    expect(w5h?.usedPercent).toBe(0);
+    expect(w7d?.usedPercent).toBe(22);
+  });
+
+  test('weights Claude Max 5x (5x), Max 20x (20x), and Pro (1x) proportionally in pool summary', () => {
+    const now = Date.UTC(2026, 11, 9, 16, 0, 0);
+    const entries: QuotaFileEntry[] = [
+      {
+        type: 'claude',
+        file: {
+          name: 'claude-max5.json',
+          type: 'claude',
+          note: 'Claude Max 5x',
+          rate_limit_tier: 'default_claude_max_5x',
+          organization_type: 'claude_max',
+        },
+      },
+      {
+        type: 'claude',
+        file: {
+          name: 'claude-pro.json',
+          type: 'claude',
+          note: 'Claude Pro',
+          organization_type: 'claude_pro',
+        },
+      },
+    ];
+    const quotas = new Map<string, QuotaCardState>([
+      [
+        'claude-max5.json',
+        {
+          status: 'success',
+          planType: 'plan_max5',
+          windows: [
+            {
+              id: 'seven-day',
+              label: 'Weekly limit',
+              usedPercent: 62,
+              resetLabel: '12/14, 18:00',
+              resetAtMs: now + 4 * 86_400_000,
+            },
+            {
+              id: 'five-hour',
+              label: '5-hour limit',
+              usedPercent: 29,
+              resetLabel: '12/09, 23:40',
+              resetAtMs: now + 3 * 3_600_000,
+            },
+            {
+              id: 'seven-day-fable',
+              label: 'Weekly Fable 5 limit',
+              usedPercent: 39,
+              resetLabel: '12/14, 18:00',
+              resetAtMs: now + 4 * 86_400_000,
+            },
+          ],
+        } as ClaudeQuotaState,
+      ],
+      [
+        'claude-pro.json',
+        {
+          status: 'success',
+          planType: 'plan_pro',
+          windows: [
+            {
+              id: 'seven-day',
+              label: 'Weekly limit',
+              usedPercent: 100,
+              resetLabel: '12/10, 14:00',
+              resetAtMs: now + 18 * 3_600_000,
+            },
+            {
+              id: 'five-hour',
+              label: '5-hour limit',
+              usedPercent: 100,
+              resetLabel: '-',
+              resetAtMs: null,
+            },
+          ],
+        } as ClaudeQuotaState,
+      ],
+    ]);
+
+    const summaries = buildProviderLedgerSummaries(entries, (e) => quotas.get(e.file.name), now, t);
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0]).toMatchObject({
+      type: 'claude',
+      totalRemainingPercent: 190,
+      maxPercent: 600,
+      weightedRemainingPercent: 32,
+      hasWeightedTiers: true,
+      secondarySummary: {
+        label: 'Weekly Fable 5 limit',
+        totalRemainingPercent: 61,
+        maxPercent: 100,
+      },
+    });
+    expect(summaries[0].segments.map((s) => [s.label, s.weight, s.remainingPercent])).toEqual([
+      ['Claude Max 5x', 5, 38],
+      ['Claude Pro', 1, 0],
+    ]);
+
+    // Also resolves Max 20x from file rate_limit_tier before quota.planType loads
+    const max20Entries: QuotaFileEntry[] = [
+      {
+        type: 'claude',
+        file: {
+          name: 'claude-max20.json',
+          type: 'claude',
+          rate_limit_tier: 'default_claude_max_20x',
+        },
+      },
+    ];
+    const max20Summary = buildProviderLedgerSummaries(max20Entries, () => undefined, now, t)[0];
+    expect(max20Summary.maxPercent).toBe(2000);
+    expect(max20Summary.segments[0].weight).toBe(20);
   });
 });

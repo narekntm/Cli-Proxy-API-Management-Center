@@ -113,6 +113,19 @@
   min-width: 0;
 }
 
+.metricsWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cachedErrorNote {
+  font-size: 11px;
+  color: var(--warning-text);
+  opacity: 0.9;
+}
+
 .metricsGrid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

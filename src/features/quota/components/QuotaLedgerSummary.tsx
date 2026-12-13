@@ -105,26 +105,44 @@ export function QuotaLedgerSummary(props: QuotaLedgerSummaryProps) {
                 <span className={styles.heroMax}>
                   {t('quota_management.ledger_of_max', { max: `${summary.maxPercent}%` })}
                 </span>
+                {summary.hasWeightedTiers && summary.weightedRemainingPercent !== null && (
+                  <span className={styles.heroShare}>
+                    ({summary.weightedRemainingPercent}%)
+                  </span>
+                )}
               </div>
 
               <div className={styles.segments} aria-hidden="true">
-                {summary.segments.map((seg) => (
-                  <span
-                    key={seg.key}
-                    className={styles.segmentTrack}
-                    title={`${seg.label}: ${seg.remainingPercent === null ? '--' : `${seg.remainingPercent}%`}`}
-                  >
+                {summary.segments.map((seg) => {
+                  const weightedLabel =
+                    summary.hasWeightedTiers && seg.weight !== 1
+                      ? `${seg.label} (${seg.weight}×)`
+                      : seg.label;
+                  const valuePart =
+                    seg.remainingPercent === null
+                      ? '--'
+                      : summary.hasWeightedTiers && seg.weight > 1
+                        ? `${seg.remainingPercent}% (${Math.round(seg.remainingPercent * seg.weight)}% / ${seg.weight * 100}%)`
+                        : `${seg.remainingPercent}%`;
+                  return (
                     <span
-                      className={`${styles.segmentFill} ${segmentToneClass(seg.remainingPercent)}`}
-                      style={{
-                        width:
-                          seg.remainingPercent === null
-                            ? '0%'
-                            : `${Math.max(0, Math.min(100, seg.remainingPercent))}%`,
-                      }}
-                    />
-                  </span>
-                ))}
+                      key={seg.key}
+                      className={styles.segmentTrack}
+                      style={{ flexGrow: seg.weight }}
+                      title={`${weightedLabel}: ${valuePart}`}
+                    >
+                      <span
+                        className={`${styles.segmentFill} ${segmentToneClass(seg.remainingPercent)}`}
+                        style={{
+                          width:
+                            seg.remainingPercent === null
+                              ? '0%'
+                              : `${Math.max(0, Math.min(100, seg.remainingPercent))}%`,
+                        }}
+                      />
+                    </span>
+                  );
+                })}
               </div>
 
               <div className={styles.resetLine}>

@@ -205,6 +205,116 @@ export const resolveClaudePlanType = (profile: ClaudeProfileResponse | null): st
   return null;
 };
 
+const resolveClaudePlanTypeFromFile = (file: AuthFileItem): string | null => {
+  const rawTier = normalizeStringValue(file['rate_limit_tier'])?.toLowerCase();
+  if (rawTier) {
+    if (rawTier.endsWith('claude_max_20x')) return 'plan_max20';
+    if (rawTier.endsWith('claude_max_5x')) return 'plan_max5';
+  }
+  const rawOrg = normalizeStringValue(file['organization_type'])?.toLowerCase();
+  if (rawOrg === 'claude_team') return 'plan_team';
+  if (rawOrg === 'claude_max') return 'plan_max';
+  if (rawOrg === 'claude_pro') return 'plan_pro';
+  return null;
+};
+
+const readSignalValue = (signals: Record<string, unknown>, targetKey: string): string | null => {
+  const lower = targetKey.toLowerCase();
+  for (const [k, v] of Object.entries(signals)) {
+    if (k.toLowerCase() !== lower) continue;
+    const str = normalizeStringValue(v);
+    if (str) return str;
+  }
+  return null;
+};
+
+/**
+ * Fallback when Anthropic's `/api/oauth/usage` telemetry endpoint returns HTTP 429:
+ * reconstructs live 5-hour & 7-day windows from CLIProxyAPI's passive
+ * `Anthropic-Ratelimit-Unified-*` response headers stored on `file.quota.signals`.
+ */
+export const buildClaudeQuotaFallbackFromSignals = (
+  file: AuthFileItem,
+  t: TFunction,
+  nowMs = Date.now()
+): ClaudeQuotaData | null => {
+  const rawQuota = file['quota'];
+  if (!rawQuota || typeof rawQuota !== 'object' || Array.isArray(rawQuota)) return null;
+  const quotaObj = rawQuota as Record<string, unknown>;
+  const rawSignals = quotaObj.signals;
+  if (!rawSignals || typeof rawSignals !== 'object' || Array.isArray(rawSignals)) return null;
+  const signals = rawSignals as Record<string, unknown>;
+
+  const observedAtRaw = normalizeStringValue(quotaObj.observed_at ?? quotaObj.observedAt);
+  const observedAtMs = observedAtRaw ? Date.parse(observedAtRaw) : NaN;
+
+  const parseUtil = (raw: string | null): number | null => {
+    const n = normalizeNumberValue(raw);
+    if (n === null) return null;
+    const pct = n <= 1 ? n * 100 : n;
+    return Math.min(100, Math.max(0, Math.round(pct)));
+  };
+
+  const buildWindow = (
+    id: string,
+    labelKey: string,
+    utilKey: string,
+    resetKey: string,
+    periodHours: number
+  ): ClaudeQuotaWindow | null => {
+    let usedPercent = parseUtil(readSignalValue(signals, utilKey));
+    if (usedPercent === null) return null;
+    const resetRaw = readSignalValue(signals, resetKey);
+    let resetAtMs = resolveResetMs([resetRaw]);
+    // If the observed header predates a reset timestamp that has already passed, project fresh 0% used
+    if (
+      resetAtMs !== null &&
+      Number.isFinite(observedAtMs) &&
+      observedAtMs < resetAtMs &&
+      nowMs >= resetAtMs
+    ) {
+      usedPercent = 0;
+      resetAtMs = null;
+    }
+    return {
+      id,
+      label: t(labelKey),
+      labelKey,
+      usedPercent,
+      resetLabel: resetAtMs !== null ? formatQuotaResetTime(new Date(resetAtMs).toISOString()) : '-',
+      resetAtMs,
+      periodHours,
+    };
+  };
+
+  const windows: ClaudeQuotaWindow[] = [];
+  const fiveHour = buildWindow(
+    'five-hour',
+    'claude_quota.five_hour',
+    'anthropic-ratelimit-unified-5h-utilization',
+    'anthropic-ratelimit-unified-5h-reset',
+    claudePeriodHours('five_hour') ?? 5
+  );
+  const sevenDay = buildWindow(
+    'seven-day',
+    'claude_quota.seven_day',
+    'anthropic-ratelimit-unified-7d-utilization',
+    'anthropic-ratelimit-unified-7d-reset',
+    claudePeriodHours('seven_day') ?? 168
+  );
+  if (fiveHour) windows.push(fiveHour);
+  if (sevenDay) windows.push(sevenDay);
+  if (windows.length === 0) return null;
+
+  return {
+    windows,
+    extraUsage: null,
+    dollarWindows: [],
+    observedAt: observedAtRaw ?? new Date(nowMs).toISOString(),
+    planType: resolveClaudePlanTypeFromFile(file),
+  };
+};
+
 const fetchClaudeQuota = async (file: AuthFileItem, t: TFunction): Promise<ClaudeQuotaData> => {
   const rawAuthIndex = file['auth_index'] ?? file.authIndex;
   const authIndex = normalizeAuthIndex(rawAuthIndex);
@@ -232,6 +342,13 @@ const fetchClaudeQuota = async (file: AuthFileItem, t: TFunction): Promise<Claud
   }
 
   const result = usageResult.value;
+
+  if (result.statusCode === 429) {
+    const passiveFallback = buildClaudeQuotaFallbackFromSignals(file, t);
+    if (passiveFallback) {
+      return passiveFallback;
+    }
+  }
 
   if (result.statusCode < 200 || result.statusCode >= 300) {
     throw createStatusError(getApiCallErrorMessage(result), result.statusCode);

@@ -17,6 +17,7 @@ const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const WEEKLY_EXPIRING_SOON_MS = 24 * 60 * 60 * 1000;
 const FIVE_HOUR_EXPIRING_SOON_MS = 90 * 60 * 1000;
+const FIVE_HOUR_BOTTLENECK = 0.25;
 
 /**
  * Tier priority (higher always sorts above lower within each provider group):
@@ -30,6 +31,7 @@ export type SmartQuotaTier = 0 | 1 | 2 | 3;
 export interface SmartQuotaSignal {
   tier: SmartQuotaTier;
   score: number;
+  recoveryScore: number;
   weeklyRemaining: number | null;
   fiveHourRemaining: number | null;
   weeklyRemainingMs: number | null;
@@ -78,8 +80,8 @@ function extractCapacity(entry: QuotaFileEntry, quota: QuotaCardState | undefine
       const state = quota as ClaudeQuotaState;
       const windows = state.windows ?? [];
       const weekly =
-        windows.find((w) => w.id === 'seven-day-fable') ??
         windows.find((w) => w.id === 'seven-day') ??
+        windows.find((w) => w.id === 'seven-day-fable') ??
         windows[0];
       const fiveHour = windows.find((w) => w.id === 'five-hour' && w !== weekly);
       return {
@@ -233,6 +235,7 @@ export function evaluateSmartQuota(
     return {
       tier: 0,
       score: -1,
+      recoveryScore: 0,
       weeklyRemaining: null,
       fiveHourRemaining: null,
       weeklyRemainingMs: null,
@@ -258,6 +261,7 @@ export function evaluateSmartQuota(
     return {
       tier: 0,
       score: -1,
+      recoveryScore: 0,
       weeklyRemaining: null,
       fiveHourRemaining,
       weeklyRemainingMs,
@@ -274,7 +278,8 @@ export function evaluateSmartQuota(
     const creditBonus = Math.min(manualResetCredits, 5) * 0.5;
     return {
       tier: 1,
-      score: recoveryScore + creditBonus,
+      score: 0,
+      recoveryScore: recoveryScore + creditBonus,
       weeklyRemaining: 0,
       fiveHourRemaining,
       weeklyRemainingMs,
@@ -290,7 +295,8 @@ export function evaluateSmartQuota(
       fiveHourRemainingMs !== null ? clamp01(1 - fiveHourRemainingMs / FIVE_HOURS_MS) * 40 : 0;
     return {
       tier: 2,
-      score: weeklyRemaining * 0.6 + soonestFiveHourScore,
+      score: 0,
+      recoveryScore: weeklyRemaining * 0.6 + soonestFiveHourScore,
       weeklyRemaining,
       fiveHourRemaining: 0,
       weeklyRemainingMs,
@@ -325,6 +331,13 @@ export function evaluateSmartQuota(
 
   const manualBonus = Math.min(manualResetCredits, 3) * 1.5;
 
+  // Smooth bottleneck gate: below 25% 5-hour remaining, immediate runway sharply limits
+  // usable throughput before hitting a 429 cooldown.
+  const runwayFactor =
+    fiveHourRemaining === null || h >= FIVE_HOUR_BOTTLENECK
+      ? 1
+      : Math.pow(h / FIVE_HOUR_BOTTLENECK, 1.25);
+
   const weeklyExpiringSoon =
     weeklyRemainingMs !== null &&
     weeklyRemainingMs <= WEEKLY_EXPIRING_SOON_MS &&
@@ -337,7 +350,8 @@ export function evaluateSmartQuota(
 
   return {
     tier: 3,
-    score: weeklyBase + fiveHourBase + weeklyExpiryBonus + fiveHourExpiryBonus + manualBonus,
+    score: (weeklyBase + fiveHourBase + weeklyExpiryBonus + fiveHourExpiryBonus) * runwayFactor + manualBonus,
+    recoveryScore: 0,
     weeklyRemaining,
     fiveHourRemaining,
     weeklyRemainingMs,

@@ -166,15 +166,23 @@ export interface AnalyticsQuery {
 export type BalancerBand =
   | 'expiring_soon'
   | 'active'
+  | 'low_5h'
   | 'fallback'
   | 'cooldown_5h'
   | 'weekly_done'
   | 'unknown'
   | 'disabled';
 
+export interface BalancerModelCooldown {
+  model: string;
+  remainingSeconds: number;
+  reason: string;
+}
+
 export interface BalancerConfig {
   enabled: boolean;
   personalPlusFallback: boolean;
+  claudeProFallback?: boolean;
   maxWeightRatio: number;
   minPatchIntervalSeconds: number;
 }
@@ -193,7 +201,9 @@ export interface BalancerAccountStatus {
   band: BalancerBand;
   tier: 0 | 1 | 2 | 3;
   score: number;
+  recoveryScore?: number;
   expiringSoon: boolean;
+  modelCooldowns?: BalancerModelCooldown[];
   weeklyRemaining: number | null;
   weeklyResetAtMs: number | null;
   fiveHourRemaining: number | null;

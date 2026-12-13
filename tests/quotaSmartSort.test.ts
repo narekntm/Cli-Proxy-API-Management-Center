@@ -130,6 +130,34 @@ describe('Smart capacity sorting (evaluateSmartQuota + sortQuotaEntries)', () =>
     ]);
   });
 
+  test('sharply damps critically low 5-hour seats (e.g. 3%) below healthy seats and scores exhausted tiers as 0', () => {
+    const entries = [
+      codexEntry('seat-low-5h'),
+      codexEntry('seat-healthy'),
+      codexEntry('seat-exhausted'),
+    ];
+    const quotas = new Map<string, QuotaCardState>([
+      ['seat-low-5h', codexQuota({ weeklyRemaining: 69, fiveHourRemaining: 3, weeklyResetInMs: 6 * DAY, fiveHourResetInMs: 3 * HOUR })],
+      ['seat-healthy', codexQuota({ weeklyRemaining: 78, fiveHourRemaining: 54, weeklyResetInMs: 6 * DAY, fiveHourResetInMs: 3 * HOUR })],
+      ['seat-exhausted', codexQuota({ weeklyRemaining: 0, fiveHourRemaining: 100, weeklyResetInMs: 3 * DAY })],
+    ]);
+
+    const sorted = sortQuotaEntries(
+      entries,
+      'smart',
+      () => null,
+      (e) => evaluateSmartQuota(e, quotas.get(e.file.name), NOW)
+    );
+
+    expect(sorted.map((e) => e.file.name)).toEqual([
+      'seat-healthy',
+      'seat-low-5h',
+      'seat-exhausted',
+    ]);
+    expect(evaluateSmartQuota(entries[0], quotas.get('seat-low-5h'), NOW).score).toBeLessThan(6);
+    expect(evaluateSmartQuota(entries[2], quotas.get('seat-exhausted'), NOW).score).toBe(0);
+  });
+
   test('boosts accounts whose weekly or 5-hour limit is expiring soon with remaining capacity', () => {
     const entries = [
       codexEntry('fresh-far-reset'),
