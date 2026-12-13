@@ -4,6 +4,8 @@ import {
   computeChartGeometry,
   formatDurationMs,
   formatPercent,
+  formatPlanBadge,
+  formatProviderLabel,
   formatTokensCompact,
   formatUsd,
   formatUsdAxisTick,
@@ -119,6 +121,22 @@ describe('analyticsModel formatting', () => {
     expect(geo.providerLines[0].areaPath.endsWith('Z')).toBe(true);
     expect(geo.yTicks.length).toBe(6); // $0, $10, $20, $30, $40, $50
     expect(getProviderColor('claude')).not.toBe(getProviderColor('codex'));
+  });
+
+  test('formats plan badges and provider display labels consistently', () => {
+    expect(formatPlanBadge('max5')).toBe('Max 5x');
+    expect(formatPlanBadge('max20')).toBe('Max 20x');
+    expect(formatPlanBadge('plan_max20')).toBe('Max 20x');
+    expect(formatPlanBadge('pro')).toBe('Pro');
+    expect(formatPlanBadge('team')).toBe('Team');
+    expect(formatPlanBadge('plus')).toBe('Plus');
+    expect(formatPlanBadge('')).toBe('');
+
+    expect(formatProviderLabel('claude')).toBe('Claude');
+    expect(formatProviderLabel('codex')).toBe('Codex');
+    expect(formatProviderLabel('google-ultra')).toBe('Google Ultra');
+    expect(formatProviderLabel('xai')).toBe('xAI');
+    expect(formatProviderLabel('custom-provider')).toBe('Custom Provider');
   });
 
   test('resolves collector base URL cleanly', () => {

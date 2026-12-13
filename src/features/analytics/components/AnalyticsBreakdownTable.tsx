@@ -9,6 +9,8 @@ import { maskEmailText } from '@/features/quota/ledgerModel';
 import {
   formatDurationMs,
   formatPercent,
+  formatPlanBadge,
+  formatProviderLabel,
   formatRelativeTime,
   formatTokensCompact,
   formatUsd,
@@ -359,12 +361,14 @@ export function AnalyticsBreakdownTable({
                             <div className={styles.entityTitleLine}>
                               <span className={styles.entityTitle}>{row.label}</span>
                               {row.plan && (
-                                <span className={styles.planPill}>{row.plan}</span>
+                                <span className={styles.planPill}>{formatPlanBadge(row.plan)}</span>
                               )}
                             </div>
                             {(emailText || (activeTab === 'models' && row.provider)) && (
                               <span className={styles.entitySub}>
-                                {activeTab === 'models' ? row.provider : emailText}
+                                {activeTab === 'models'
+                                  ? formatProviderLabel(row.provider ?? '')
+                                  : emailText}
                               </span>
                             )}
                           </div>

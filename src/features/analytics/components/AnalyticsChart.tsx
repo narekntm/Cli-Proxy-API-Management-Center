@@ -4,6 +4,7 @@ import type { AnalyticsSeriesPoint, AnalyticsViewMode } from '@/services/api/ana
 import {
   computeChartGeometry,
   formatPercent,
+  formatProviderLabel,
   formatTokensCompact,
   formatUsd,
   formatUsdAxisTick,
@@ -315,7 +316,7 @@ export function AnalyticsChart({ series, mode, providers, bucketUnit }: Analytic
                         className={styles.providerDot}
                         style={{ backgroundColor: getProviderColor(prov) }}
                       />
-                      {prov}
+                      {formatProviderLabel(prov)}
                     </span>
                     <span>{formatPointValue(v, mode)}</span>
                   </div>

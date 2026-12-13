@@ -8,7 +8,11 @@ import {
   type BalancerBand,
   type BalancerStatusResponse,
 } from '@/services/api/analytics';
-import { formatRelativeTime } from '@/features/analytics/analyticsModel';
+import {
+  formatPlanBadge,
+  formatProviderLabel,
+  formatRelativeTime,
+} from '@/features/analytics/analyticsModel';
 import { useNotificationStore } from '@/stores';
 import styles from './SmartBalancerCard.module.scss';
 
@@ -324,8 +328,8 @@ export function SmartBalancerCard({ connected, nowMs, onSynced }: SmartBalancerC
                 account.band === 'cooldown_5h' ||
                 account.band === 'disabled';
               const tagText = account.plan
-                ? account.plan.toUpperCase()
-                : account.provider.toUpperCase();
+                ? formatPlanBadge(account.plan).toUpperCase()
+                : formatProviderLabel(account.provider).toUpperCase();
               return (
                 <tr key={account.name} className={isDim ? styles.dimRow : undefined}>
                   <td>

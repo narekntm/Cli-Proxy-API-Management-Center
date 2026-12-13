@@ -8,11 +8,64 @@ export const PROVIDER_COLORS: Record<string, string> = {
   codex: '#3b82f6',
   claude: '#d97757',
   gemini: '#8b5cf6',
+  'google-ultra': '#4285f4',
   other: '#64748b',
+};
+
+const PROVIDER_DISPLAY_LABELS: Record<string, string> = {
+  codex: 'Codex',
+  claude: 'Claude',
+  gemini: 'Gemini',
+  'google-ultra': 'Google Ultra',
+  antigravity: 'Antigravity',
+  xai: 'xAI',
+  kimi: 'Kimi',
+  devin: 'Devin',
+  copilot: 'GitHub Copilot',
+  meta: 'Meta',
+  other: 'Other',
+};
+
+const PLAN_BADGE_LABELS: Record<string, string> = {
+  max20: 'Max 20x',
+  plan_max20: 'Max 20x',
+  max5: 'Max 5x',
+  plan_max5: 'Max 5x',
+  max: 'Max',
+  plan_max: 'Max',
+  pro: 'Pro',
+  plan_pro: 'Pro',
+  team: 'Team',
+  plan_team: 'Team',
+  plus: 'Plus',
+  plan_plus: 'Plus',
+  free: 'Free',
+  plan_free: 'Free',
+  ultra: 'Ultra',
+  'ultra-lite': 'Ultra Lite',
 };
 
 export function getProviderColor(provider: string): string {
   return PROVIDER_COLORS[(provider || 'other').toLowerCase()] ?? PROVIDER_COLORS.other;
+}
+
+export function formatProviderLabel(provider: string): string {
+  const key = (provider || '').trim().toLowerCase();
+  if (!key) return 'Other';
+  const mapped = PROVIDER_DISPLAY_LABELS[key];
+  if (mapped) return mapped;
+  return key
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+export function formatPlanBadge(plan: string): string {
+  const raw = (plan || '').trim();
+  if (!raw) return '';
+  const key = raw.toLowerCase();
+  return PLAN_BADGE_LABELS[key] ?? raw;
 }
 
 export function formatUsd(value: number): string {

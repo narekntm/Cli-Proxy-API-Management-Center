@@ -11,6 +11,7 @@ import type {
   CodexQuotaState,
   CopilotQuotaState,
   DevinQuotaState,
+  GoogleUltraQuotaState,
   KimiQuotaState,
   MetaQuotaState,
   PluginQuotaState,
@@ -235,8 +236,9 @@ export function extractLedgerRow(
     }
 
     case 'antigravity':
+    case 'google-ultra':
     case 'plugin': {
-      const state = quota as AntigravityQuotaState | PluginQuotaState;
+      const state = quota as AntigravityQuotaState | GoogleUltraQuotaState | PluginQuotaState;
       const groups = state.groups ?? [];
       const windows: LedgerWindowMetric[] = groups.slice(0, 3).map((group) => {
         const fractions = group.buckets

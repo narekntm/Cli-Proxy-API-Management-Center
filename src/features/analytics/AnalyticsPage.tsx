@@ -25,6 +25,7 @@ import {
   buildCostTypeSegments,
   formatDurationMs,
   formatPercent,
+  formatProviderLabel,
   formatRelativeTime,
   formatTokensCompact,
   formatUsd,
@@ -535,7 +536,7 @@ export function AnalyticsPage() {
                         className={styles.providerDot}
                         style={{ backgroundColor: getProviderColor(prov) }}
                       />
-                      {prov}: {count}
+                      {formatProviderLabel(prov)}: {count}
                     </span>
                   ))}
                   {oldestInFlightSec > 0 && (

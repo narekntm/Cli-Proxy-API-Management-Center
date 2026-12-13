@@ -4,6 +4,7 @@ import type {
   CodexQuotaState,
   CopilotQuotaState,
   DevinQuotaState,
+  GoogleUltraQuotaState,
   KimiQuotaState,
   MetaQuotaState,
   PluginQuotaState,
@@ -116,8 +117,9 @@ function extractCapacity(entry: QuotaFileEntry, quota: QuotaCardState | undefine
     }
 
     case 'antigravity':
+    case 'google-ultra':
     case 'plugin': {
-      const state = quota as AntigravityQuotaState | PluginQuotaState;
+      const state = quota as AntigravityQuotaState | GoogleUltraQuotaState | PluginQuotaState;
       const groups = state.groups ?? [];
       const fractions: number[] = [];
       const resets: number[] = [];
