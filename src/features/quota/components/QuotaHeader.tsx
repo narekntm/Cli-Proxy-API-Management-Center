@@ -62,6 +62,12 @@ export function QuotaHeader(props: QuotaHeaderProps) {
               </span>
             </>
           )}
+          <span className={styles.metaDot} aria-hidden="true">
+            ·
+          </span>
+          <span className={styles.metaMuted}>
+            {t('quota_management.meta_showing_remaining')}
+          </span>
         </p>
       </div>
       <div className={styles.actions} data-reveal>

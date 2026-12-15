@@ -1782,7 +1782,9 @@
     "ledger_pool_capacity": "Pool capacity",
     "sort_smart": "Smart capacity",
     "smart_use_soon": "Use soon",
-    "smart_weekly_done": "Weekly done"
+    "smart_weekly_done": "Weekly done",
+    "meta_showing_remaining": "Showing remaining",
+    "ledger_left_suffix": "left"
   },
   "routing": {
     "title": "Routing",

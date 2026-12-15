@@ -1775,7 +1775,9 @@
     "ledger_pool_capacity": "额度池容量",
     "sort_smart": "智能容量优先",
     "smart_use_soon": "即将重置",
-    "smart_weekly_done": "周额已满"
+    "smart_weekly_done": "周额已满",
+    "meta_showing_remaining": "显示剩余额度",
+    "ledger_left_suffix": "剩余"
   },
   "routing": {
     "title": "路由编排",

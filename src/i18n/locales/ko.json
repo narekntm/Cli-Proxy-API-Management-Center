@@ -1782,7 +1782,9 @@
     "ledger_pool_capacity": "풀 용량",
     "sort_smart": "스마트 용량순",
     "smart_use_soon": "곧 만료",
-    "smart_weekly_done": "주간 소진"
+    "smart_weekly_done": "주간 소진",
+    "meta_showing_remaining": "잔여량 표시",
+    "ledger_left_suffix": "남음"
   },
   "routing": {
     "title": "라우팅",

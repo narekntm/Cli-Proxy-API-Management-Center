@@ -103,10 +103,13 @@ export function QuotaLedgerSummary(props: QuotaLedgerSummaryProps) {
                 </span>
                 <span className={styles.heroMax}>
                   {t('quota_management.ledger_of_max', { max: `${summary.maxPercent}%` })}
+                  {!summary.hasWeightedTiers && summary.totalRemainingPercent !== null
+                    ? ` ${t('quota_management.ledger_left_suffix')}`
+                    : ''}
                 </span>
                 {summary.hasWeightedTiers && summary.weightedRemainingPercent !== null && (
                   <span className={styles.heroShare}>
-                    ({summary.weightedRemainingPercent}%)
+                    ({summary.weightedRemainingPercent}% {t('quota_management.ledger_left_suffix')})
                   </span>
                 )}
               </div>
@@ -172,7 +175,8 @@ export function QuotaLedgerSummary(props: QuotaLedgerSummaryProps) {
                 <span className={styles.secondaryMetric}>
                   <span>{summary.secondarySummary.label}</span>
                   <strong className={styles.secondaryValue}>
-                    {summary.secondarySummary.totalRemainingPercent}%
+                    {summary.secondarySummary.totalRemainingPercent}%{' '}
+                    {t('quota_management.ledger_left_suffix')}
                   </strong>
                 </span>
                 <button

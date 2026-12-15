@@ -75,7 +75,17 @@ function QuotaLedgerMetricCell(props: {
           {metric.label}
         </span>
         <span className={styles.metricPercent}>
-          {metric.remainingPercent === null ? '--' : `${metric.remainingPercent}%`}
+          {metric.remainingPercent === null ? (
+            '--'
+          ) : (
+            <>
+              {metric.remainingPercent}%
+              <span className={styles.metricUnit}>
+                {' '}
+                {t('quota_management.ledger_left_suffix')}
+              </span>
+            </>
+          )}
         </span>
       </div>
       <div className={styles.barTrack} aria-hidden="true">

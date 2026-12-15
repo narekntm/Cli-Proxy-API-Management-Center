@@ -1782,7 +1782,9 @@
     "ledger_pool_capacity": "Havuz kapasitesi",
     "sort_smart": "Akıllı kapasite",
     "smart_use_soon": "Yakında sıfırlanır",
-    "smart_weekly_done": "Haftalık bitti"
+    "smart_weekly_done": "Haftalık bitti",
+    "meta_showing_remaining": "Kalan gösteriliyor",
+    "ledger_left_suffix": "kalan"
   },
   "routing": {
     "title": "Yönlendirme",

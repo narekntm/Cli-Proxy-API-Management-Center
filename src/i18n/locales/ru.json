@@ -1796,7 +1796,9 @@
     "ledger_pool_capacity": "Ёмкость пула",
     "sort_smart": "Умная ёмкость",
     "smart_use_soon": "Скоро сброс",
-    "smart_weekly_done": "Неделя 0%"
+    "smart_weekly_done": "Неделя 0%",
+    "meta_showing_remaining": "Показан остаток",
+    "ledger_left_suffix": "ост."
   },
   "routing": {
     "title": "Маршрутизация",

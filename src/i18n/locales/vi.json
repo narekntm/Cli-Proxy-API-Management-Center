@@ -1727,7 +1727,9 @@
     "ledger_pool_capacity": "Dung lượng nhóm",
     "sort_smart": "Dung lượng thông minh",
     "smart_use_soon": "Sắp hết hạn",
-    "smart_weekly_done": "Hết tuần"
+    "smart_weekly_done": "Hết tuần",
+    "meta_showing_remaining": "Hiển thị còn lại",
+    "ledger_left_suffix": "còn lại"
   },
   "routing": {
     "title": "Định tuyến",
