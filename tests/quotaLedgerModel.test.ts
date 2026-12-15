@@ -3,7 +3,9 @@ import type { TFunction } from 'i18next';
 import type { AntigravityQuotaState, ClaudeQuotaState, CodexQuotaState } from '@/types';
 import {
   buildProviderLedgerSummaries,
+  computeLedgerPacePercent,
   extractLedgerRow,
+  formatLedgerCountdown,
   maskEmailText,
 } from '@/features/quota/ledgerModel';
 import { buildClaudeQuotaFallbackFromSignals } from '@/features/quota/providers/claude/data';
@@ -329,5 +331,73 @@ describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
     const max20Summary = buildProviderLedgerSummaries(max20Entries, () => undefined, now, t)[0];
     expect(max20Summary.maxPercent).toBe(2000);
     expect(max20Summary.segments[0].weight).toBe(20);
+  });
+
+  test('clamps and dims 5-hour window to 0% with weekly reset when weekly limit is exhausted', () => {
+    const now = Date.UTC(2026, 11, 15, 12, 0, 0);
+    const weeklyReset = now + (3 * 24 + 18) * 3_600_000;
+    const fiveHourReset = now + 4 * 3_600_000;
+
+    const codexEntry: QuotaFileEntry = {
+      type: 'codex',
+      file: { name: 'seat-done.json', type: 'codex' },
+    };
+    const codexQuota: CodexQuotaState = {
+      status: 'success',
+      planType: 'team',
+      windows: [
+        { id: 'weekly', label: 'Weekly limit', usedPercent: 100, resetLabel: '12/19, 11:12', resetAtMs: weeklyReset },
+        { id: 'five-hour', label: '5-hour limit', usedPercent: 0, resetLabel: '12/15, 21:23', resetAtMs: fiveHourReset },
+      ],
+    };
+    const codexRow = extractLedgerRow(codexEntry, codexQuota, t);
+    const codex5h = codexRow.windows.find((w) => w.id === 'five-hour')!;
+    expect(codex5h.remainingPercent).toBe(0);
+    expect(codex5h.blockedByWeekly).toBe(true);
+    expect(codex5h.muted).toBe(true);
+    expect(codex5h.resetAtMs).toBe(weeklyReset);
+    expect(codex5h.resetLabel).toBe('12/19, 11:12');
+    expect(computeLedgerPacePercent(codex5h, now)).toBeNull();
+
+    const claudeEntry: QuotaFileEntry = {
+      type: 'claude',
+      file: { name: 'claude-done.json', type: 'claude' },
+    };
+    const claudeQuota: ClaudeQuotaState = {
+      status: 'success',
+      windows: [
+        { id: 'seven-day', label: 'Weekly limit', usedPercent: 100, resetLabel: '12/22, 14:00', resetAtMs: weeklyReset },
+        { id: 'five-hour', label: '5-hour limit', usedPercent: 10, resetLabel: '12/15, 17:00', resetAtMs: fiveHourReset },
+      ],
+    };
+    const claude5h = extractLedgerRow(claudeEntry, claudeQuota, t).windows.find((w) => w.id === 'five-hour')!;
+    expect(claude5h.remainingPercent).toBe(0);
+    expect(claude5h.blockedByWeekly).toBe(true);
+    expect(claude5h.resetAtMs).toBe(weeklyReset);
+  });
+
+  test('formats exact two-unit countdowns and computes remaining-time pace tick', () => {
+    const now = Date.UTC(2026, 11, 15, 12, 0, 0);
+    expect(formatLedgerCountdown(now + (6 * 24 + 21) * 3_600_000, now)).toBe('in 6d 21h');
+    expect(formatLedgerCountdown(now + 3 * 24 * 3_600_000, now)).toBe('in 3d');
+    expect(formatLedgerCountdown(now + (4 * 60 + 36) * 60_000, now)).toBe('in 4h 36m');
+    expect(formatLedgerCountdown(now + 2 * 3_600_000, now)).toBe('in 2h');
+    expect(formatLedgerCountdown(now + 26 * 60_000, now)).toBe('in 26m');
+    expect(formatLedgerCountdown(now + 30_000, now)).toBe('in <1m');
+    expect(formatLedgerCountdown(now - 1000, now)).toBeNull();
+
+    expect(
+      computeLedgerPacePercent(
+        {
+          id: 'five-hour',
+          label: '5-hour limit',
+          remainingPercent: 40,
+          resetAtMs: now + 2.5 * 3_600_000,
+          resetLabel: '12/15, 14:30',
+          windowDurationMs: 5 * 3_600_000,
+        },
+        now
+      )
+    ).toBe(50);
   });
 });

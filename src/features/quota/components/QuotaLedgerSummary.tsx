@@ -1,7 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { ProviderArtwork } from '@/components/common/ProviderArtwork';
 import type { ResolvedTheme } from '@/types';
-import { buildResetDisplay } from '@/utils/quota';
 import {
   getAuthFileIcon,
   getThemeSurfaceIconBackground,
@@ -9,7 +8,7 @@ import {
   isThemeSurfaceIconProvider,
 } from '@/features/authFiles/constants';
 import { QUOTA_PROGRESS_HIGH_THRESHOLD, QUOTA_PROGRESS_MEDIUM_THRESHOLD } from './QuotaMeter';
-import type { LedgerProviderSummary } from '../ledgerModel';
+import { formatLedgerResetDisplay, type LedgerProviderSummary } from '../ledgerModel';
 import type { QuotaTabId } from '../constants';
 import styles from './QuotaLedgerSummary.module.scss';
 
@@ -55,7 +54,7 @@ export function QuotaLedgerSummary(props: QuotaLedgerSummaryProps) {
         const isActive = activeTab === summary.type;
         const resetDisplay =
           summary.soonestResetAtMs !== null
-            ? buildResetDisplay(null, summary.soonestResetAtMs, nowMs, i18n.resolvedLanguage)
+            ? formatLedgerResetDisplay(null, summary.soonestResetAtMs, nowMs, i18n.resolvedLanguage)
             : null;
 
         return (

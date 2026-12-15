@@ -2,7 +2,6 @@ import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { IconRefreshCw } from '@/components/ui/icons';
 import { Skeleton } from '@/components/ui/Skeleton';
-import { buildResetDisplay } from '@/utils/quota';
 import { getQuotaCacheKey } from '@/utils/quota/identity';
 import { getTypeLabel } from '@/features/authFiles/constants';
 import { deriveAuthFileIdentity } from '@/features/authFiles/identity';
@@ -16,7 +15,9 @@ import { ClaudeResetGrantDialog } from '../providers/claude/ClaudeResetGrantDial
 import { QuotaErrorMessage } from './QuotaErrorMessage';
 import { QUOTA_PROGRESS_HIGH_THRESHOLD, QUOTA_PROGRESS_MEDIUM_THRESHOLD } from './QuotaMeter';
 import {
+  computeLedgerPacePercent,
   extractLedgerRow,
+  formatLedgerResetDisplay,
   maskEmailText,
   resolveLedgerPlanSubtitle,
   type LedgerWindowMetric,
@@ -64,7 +65,8 @@ function QuotaLedgerMetricCell(props: {
 }) {
   const { metric, nowMs, locale, dimmed } = props;
   const { t } = useTranslation();
-  const resetDisplay = buildResetDisplay(metric.resetLabel, metric.resetAtMs, nowMs, locale);
+  const resetDisplay = formatLedgerResetDisplay(metric.resetLabel, metric.resetAtMs, nowMs, locale);
+  const pacePercent = computeLedgerPacePercent(metric, nowMs);
 
   return (
     <div className={`${styles.metricCell} ${dimmed ? styles.metricCellDimmed : ''}`}>
@@ -86,6 +88,13 @@ function QuotaLedgerMetricCell(props: {
                 : `${Math.max(0, Math.min(100, metric.remainingPercent))}%`,
           }}
         />
+        {pacePercent !== null && (
+          <span
+            className={styles.paceTick}
+            style={{ left: `${pacePercent}%` }}
+            title={`Time left in window: ${pacePercent}%`}
+          />
+        )}
       </div>
       <div className={styles.metricReset}>
         {resetDisplay ? (
@@ -170,7 +179,7 @@ function QuotaLedgerRow(props: QuotaLedgerRowProps) {
 
   const manualResetDisplay =
     rowModel.manualResets?.nextResetAtMs != null
-      ? buildResetDisplay(
+      ? formatLedgerResetDisplay(
           rowModel.manualResets.nextResetLabel,
           rowModel.manualResets.nextResetAtMs,
           nowMs,
@@ -225,7 +234,7 @@ function QuotaLedgerRow(props: QuotaLedgerRowProps) {
                   metric={metric}
                   nowMs={nowMs}
                   locale={locale}
-                  dimmed={Boolean(metric.muted && !showSecondaryClaude)}
+                  dimmed={Boolean(metric.blockedByWeekly || (metric.muted && !showSecondaryClaude))}
                 />
               ))}
               {rowModel.manualResets && (

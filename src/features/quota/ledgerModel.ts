@@ -42,7 +42,61 @@ export type LedgerWindowMetric = {
   resetAtMs: number | null;
   resetLabel: string | null;
   muted?: boolean;
+  blockedByWeekly?: boolean;
+  windowDurationMs?: number;
 };
+
+const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function formatLedgerCountdown(resetAtMs: number | null, nowMs: number): string | null {
+  if (typeof resetAtMs !== 'number' || !Number.isFinite(resetAtMs)) return null;
+  const diffMs = resetAtMs - nowMs;
+  if (diffMs <= 0) return null;
+  const totalMinutes = Math.floor(diffMs / 60_000);
+  if (totalMinutes < 1) return 'in <1m';
+  const totalHours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (totalHours < 1) return `in ${minutes}m`;
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  if (days < 1) {
+    return minutes > 0 ? `in ${hours}h ${minutes}m` : `in ${hours}h`;
+  }
+  return hours > 0 ? `in ${days}d ${hours}h` : `in ${days}d`;
+}
+
+export function formatLedgerResetDisplay(
+  resetLabel: string | null | undefined,
+  resetAtMs: number | null | undefined,
+  nowMs: number,
+  locale?: string
+) {
+  const base = buildResetDisplay(resetLabel, resetAtMs, nowMs, locale);
+  if (!base) return null;
+  const exact = formatLedgerCountdown(resetAtMs ?? null, nowMs);
+  if (!exact) return base;
+  return { ...base, relative: exact };
+}
+
+export function computeLedgerPacePercent(
+  metric: LedgerWindowMetric,
+  nowMs: number
+): number | null {
+  if (
+    metric.blockedByWeekly ||
+    metric.remainingPercent === null ||
+    metric.resetAtMs === null ||
+    !metric.windowDurationMs ||
+    metric.windowDurationMs <= 0
+  ) {
+    return null;
+  }
+  const remainingMs = metric.resetAtMs - nowMs;
+  if (remainingMs <= 0 || remainingMs >= metric.windowDurationMs) return null;
+  return Math.min(98, Math.max(2, Math.round((remainingMs / metric.windowDurationMs) * 100)));
+}
 
 export type LedgerManualResets = {
   availableCount: number | null;
@@ -163,12 +217,33 @@ export function extractLedgerRow(
         resetAtMs: typeof w.resetAtMs === 'number' && Number.isFinite(w.resetAtMs) ? w.resetAtMs : null,
         resetLabel: w.resetLabel && w.resetLabel !== '-' ? w.resetLabel : null,
         muted,
+        windowDurationMs:
+          w.id === 'five-hour'
+            ? FIVE_HOURS_MS
+            : w.id === 'seven-day' || w.id === 'seven-day-fable'
+              ? SEVEN_DAYS_MS
+              : undefined,
       });
 
       const ordered: LedgerWindowMetric[] = [];
       if (sevenDay) {
-        ordered.push(toMetric(sevenDay));
-        if (fiveHour) ordered.push(toMetric(fiveHour));
+        const weeklyMetric = toMetric(sevenDay);
+        ordered.push(weeklyMetric);
+        if (fiveHour) {
+          const fiveHourMetric = toMetric(fiveHour);
+          if (weeklyMetric.remainingPercent === 0) {
+            ordered.push({
+              ...fiveHourMetric,
+              remainingPercent: 0,
+              resetAtMs: weeklyMetric.resetAtMs,
+              resetLabel: weeklyMetric.resetLabel,
+              muted: true,
+              blockedByWeekly: true,
+            });
+          } else {
+            ordered.push(fiveHourMetric);
+          }
+        }
         if (fable) ordered.push(toMetric(fable));
       } else if (fable) {
         ordered.push(toMetric(fable));
@@ -200,11 +275,40 @@ export function extractLedgerRow(
         remainingPercent: remainingFromUsed(w.usedPercent),
         resetAtMs: typeof w.resetAtMs === 'number' && Number.isFinite(w.resetAtMs) ? w.resetAtMs : null,
         resetLabel: w.resetLabel && w.resetLabel !== '-' ? w.resetLabel : null,
+        windowDurationMs:
+          typeof w.periodHours === 'number' && Number.isFinite(w.periodHours) && w.periodHours > 0
+            ? w.periodHours * 60 * 60 * 1000
+            : w.id === 'five-hour'
+              ? FIVE_HOURS_MS
+              : w.id === 'monthly'
+                ? THIRTY_DAYS_MS
+                : w.id === 'weekly'
+                  ? SEVEN_DAYS_MS
+                  : undefined,
       });
 
       const ordered: LedgerWindowMetric[] = [];
-      if (weekly) ordered.push(toMetric(weekly));
-      if (fiveHour) ordered.push(toMetric(fiveHour));
+      if (weekly) {
+        const weeklyMetric = toMetric(weekly);
+        ordered.push(weeklyMetric);
+        if (fiveHour) {
+          const fiveHourMetric = toMetric(fiveHour);
+          if (weeklyMetric.remainingPercent === 0) {
+            ordered.push({
+              ...fiveHourMetric,
+              remainingPercent: 0,
+              resetAtMs: weeklyMetric.resetAtMs,
+              resetLabel: weeklyMetric.resetLabel,
+              muted: true,
+              blockedByWeekly: true,
+            });
+          } else {
+            ordered.push(fiveHourMetric);
+          }
+        }
+      } else if (fiveHour) {
+        ordered.push(toMetric(fiveHour));
+      }
       if (ordered.length === 0) {
         for (const w of rawWindows.slice(0, 2)) {
           ordered.push(toMetric(w));
