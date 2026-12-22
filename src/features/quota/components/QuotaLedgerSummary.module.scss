@@ -191,6 +191,13 @@
   min-width: 0;
 }
 
+.valueLine {
+  margin-top: 2px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
 .resetRelative {
   color: var(--text-secondary);
   font-weight: 500;

@@ -116,6 +116,14 @@ export type LedgerSegment = {
   weight: number;
 };
 
+/** Weekly capacity of one seat, learned by the usage collector. */
+export type LedgerSeatCapacity = {
+  usd: number;
+  tokens: number;
+  weight: number;
+  usageMultiplier: number;
+};
+
 export type LedgerProviderSummary = {
   type: QuotaProviderType;
   credentialCount: number;
@@ -126,6 +134,8 @@ export type LedgerProviderSummary = {
   weightedRemainingPercent: number | null;
   hasWeightedTiers: boolean;
   segments: LedgerSegment[];
+  /** Usage still available this week at API prices; null unless every seat's capacity is known. */
+  remainingValue: { usd: number; tokens: number } | null;
   soonestResetAtMs: number | null;
   secondarySummary?: {
     label: string;
@@ -593,7 +603,8 @@ export function buildProviderLedgerSummaries(
   entries: readonly QuotaFileEntry[],
   getQuota: (entry: QuotaFileEntry) => QuotaCardState | undefined,
   nowMs: number,
-  t: TFunction
+  t: TFunction,
+  capacityByName: ReadonlyMap<string, LedgerSeatCapacity> = new Map()
 ): LedgerProviderSummary[] {
   const byType = new Map<QuotaProviderType, QuotaFileEntry[]>();
   for (const entry of entries) {
@@ -605,8 +616,13 @@ export function buildProviderLedgerSummaries(
   const summaries: LedgerProviderSummary[] = [];
 
   for (const type of QUOTA_TAB_ORDER) {
-    const groupEntries = byType.get(type);
-    if (!groupEntries || groupEntries.length === 0) continue;
+    const allEntries = byType.get(type);
+    if (!allEntries || allEntries.length === 0) continue;
+    // Disabled seats cannot serve requests, so they are not part of the pool's capacity.
+    const enabledEntries = allEntries.filter((entry) => !entry.file.disabled);
+    const groupEntries = enabledEntries.length > 0 ? enabledEntries : allEntries;
+    // Measured weights and published plan ratios are different scales; never mix them in one pool.
+    const measured = groupEntries.every((entry) => capacityByName.has(entry.file.name));
 
     let loadedCount = 0;
     let primarySum = 0;
@@ -617,6 +633,7 @@ export function buildProviderLedgerSummaries(
     let secondaryWeightedSum = 0;
     let secondaryWeightTotal = 0;
     let secondaryLabel = '';
+    const remainingValue = { usd: 0, tokens: 0 };
 
     const segments: LedgerSegment[] = [];
 
@@ -625,8 +642,14 @@ export function buildProviderLedgerSummaries(
       const row = extractLedgerRow(entry, quota, t);
       const primaryWindow = row.windows[0];
       const isLoaded = quota?.status === 'success' && row.windows.length > 0;
-      const weight = resolveLedgerCapacityWeight(entry, quota);
+      const capacity = measured ? capacityByName.get(entry.file.name) : undefined;
+      const weight = capacity?.weight ?? resolveLedgerCapacityWeight(entry, quota);
       totalWeight += weight;
+      if (capacity && typeof primaryWindow?.remainingPercent === 'number') {
+        const share = (primaryWindow.remainingPercent / 100) * capacity.usageMultiplier;
+        remainingValue.usd += capacity.usd * share;
+        remainingValue.tokens += capacity.tokens * share;
+      }
 
       if (isLoaded) loadedCount += 1;
 
@@ -682,6 +705,7 @@ export function buildProviderLedgerSummaries(
       weightedRemainingPercent,
       hasWeightedTiers,
       segments,
+      remainingValue: measured && primarySamples === groupEntries.length ? remainingValue : null,
       soonestResetAtMs,
       secondarySummary:
         secondaryWeightTotal > 0

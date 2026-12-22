@@ -187,6 +187,17 @@ export interface BalancerConfig {
   minPatchIntervalSeconds: number;
 }
 
+/** Weekly capacity the collector learned from recorded usage. */
+export interface BalancerSeatCapacity {
+  /** API-equivalent value of a full week at the normal metering rate. */
+  usd: number;
+  tokens: number;
+  /** Size relative to the other seats of the same provider. */
+  weight: number;
+  windows: number;
+  basis: 'measured' | 'same_plan' | 'plan_ratio';
+}
+
 export interface BalancerAccountStatus {
   name: string;
   id: string;
@@ -210,6 +221,10 @@ export interface BalancerAccountStatus {
   fiveHourResetAtMs: number | null;
   quotaObservedAtMs: number | null;
   quotaSource: 'passive_header' | 'credential_signal' | 'api_poll' | 'projected' | 'none';
+  /** Missing on collectors that predate capacity learning. */
+  capacity?: BalancerSeatCapacity | null;
+  /** How much usage one unit of quota buys right now (2 while a promotion counts usage half). */
+  usageMultiplier?: number;
   currentPriority: number;
   currentWeight: number | null;
   targetPriority: number;

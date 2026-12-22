@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { authFilesApi } from '@/services/api';
+import { analyticsApi } from '@/services/api/analytics';
 import { Button } from '@/components/ui/Button';
 import { CardLayoutSwitch } from '@/components/ui/CardLayoutSwitch';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -46,7 +47,7 @@ import {
   type QuotaTabId,
   type QuotaViewMode,
 } from './constants';
-import { buildProviderLedgerSummaries } from './ledgerModel';
+import { buildProviderLedgerSummaries, type LedgerSeatCapacity } from './ledgerModel';
 import {
   buildTabCounts,
   canRefreshQuotaAfterList,
@@ -162,6 +163,38 @@ export function QuotaPage() {
   }, [connectionStatus, sessionGeneration, t]);
 
   useHeaderRefresh(loadFiles);
+
+  // Seat sizes the usage collector learned. Optional: without it the ledger uses plan ratios.
+  const [seatCapacities, setSeatCapacities] = useState<ReadonlyMap<string, LedgerSeatCapacity>>(
+    () => new Map()
+  );
+  useEffect(() => {
+    if (connectionStatus !== 'connected' || files.length === 0) return;
+    const controller = new AbortController();
+    analyticsApi
+      .getBalancerStatus(controller.signal)
+      .then((status) => {
+        if (controller.signal.aborted) return;
+        setSeatCapacities(
+          new Map(
+            status.accounts.flatMap((account) =>
+              account.capacity
+                ? [
+                    [
+                      account.name,
+                      { ...account.capacity, usageMultiplier: account.usageMultiplier ?? 1 },
+                    ] as const,
+                  ]
+                : []
+            )
+          )
+        );
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setSeatCapacities(new Map());
+      });
+    return () => controller.abort();
+  }, [connectionStatus, files]);
 
   useEffect(() => {
     void loadFiles();
@@ -337,9 +370,9 @@ export function QuotaPage() {
   const ledgerSummaries = useMemo(
     () =>
       viewMode === 'ledger'
-        ? buildProviderLedgerSummaries(sortedSummaryEntries, getQuota, ledgerNow, t)
+        ? buildProviderLedgerSummaries(sortedSummaryEntries, getQuota, ledgerNow, t, seatCapacities)
         : [],
-    [sortedSummaryEntries, getQuota, ledgerNow, t, viewMode]
+    [sortedSummaryEntries, getQuota, ledgerNow, t, viewMode, seatCapacities]
   );
 
   const { loadedCount, attentionCount } = useMemo(() => {

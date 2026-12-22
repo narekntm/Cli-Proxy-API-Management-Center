@@ -1784,7 +1784,8 @@
     "smart_use_soon": "Use soon",
     "smart_weekly_done": "Weekly done",
     "meta_showing_remaining": "Showing remaining",
-    "ledger_left_suffix": "left"
+    "ledger_left_suffix": "left",
+    "ledger_value_left": "≈ {{cost}} of usage left at API prices · {{tokens}} tokens"
   },
   "routing": {
     "title": "Routing",

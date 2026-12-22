@@ -333,6 +333,64 @@ describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
     expect(max20Summary.segments[0].weight).toBe(10);
   });
 
+  test('uses measured seat capacity, counts only enabled seats, and totals the usage left', () => {
+    const now = Date.UTC(2026, 11, 22, 0, 0, 0);
+    const seat = (name: string, tier: string, disabled = false): QuotaFileEntry => ({
+      type: 'claude',
+      file: { name, type: 'claude', note: name, rate_limit_tier: tier, disabled },
+    });
+    const entries = [
+      seat('ultra', 'default_claude_max_20x'),
+      seat('max', 'default_claude_max_5x'),
+      seat('old-pro', 'default_claude_ai', true),
+    ];
+    const used: Record<string, number> = { ultra: 75, max: 0 };
+    const getQuota = (entry: QuotaFileEntry): QuotaCardState | undefined =>
+      entry.file.name in used
+        ? ({
+            status: 'success',
+            windows: [
+              {
+                id: 'seven-day',
+                label: 'Weekly limit',
+                usedPercent: used[entry.file.name],
+                resetLabel: '-',
+                resetAtMs: now + 86_400_000,
+              },
+            ],
+          } as ClaudeQuotaState)
+        : undefined;
+    const ultra = { usd: 2600, tokens: 7e9, weight: 10.6, usageMultiplier: 2 };
+    const max = { usd: 1000, tokens: 3e9, weight: 4.4, usageMultiplier: 2 };
+
+    const [measured] = buildProviderLedgerSummaries(
+      entries,
+      getQuota,
+      now,
+      t,
+      new Map([
+        ['ultra', ultra],
+        ['max', max],
+      ])
+    );
+    expect(measured.credentialCount).toBe(2);
+    expect(measured.segments.map((s) => s.weight)).toEqual([10.6, 4.4]);
+    expect(measured.maxPercent).toBe(1500);
+    // A quarter of Ultra plus all of Max, doubled while usage counts half
+    expect(measured.remainingValue).toEqual({ usd: 3300, tokens: 9.5e9 });
+
+    // One seat without a figure: published plan ratios for the whole pool, and no value claim
+    const [fallback] = buildProviderLedgerSummaries(
+      entries,
+      getQuota,
+      now,
+      t,
+      new Map([['ultra', ultra]])
+    );
+    expect(fallback.segments.map((s) => s.weight)).toEqual([10, 5]);
+    expect(fallback.remainingValue).toBeNull();
+  });
+
   test('clamps and dims 5-hour window to 0% with weekly reset when weekly limit is exhausted', () => {
     const now = Date.UTC(2026, 11, 15, 12, 0, 0);
     const weeklyReset = now + (3 * 24 + 18) * 3_600_000;

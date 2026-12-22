@@ -7,6 +7,7 @@ import {
   getTypeLabel,
   isThemeSurfaceIconProvider,
 } from '@/features/authFiles/constants';
+import { formatTokensCompact, formatUsdCompact } from '@/features/analytics/analyticsModel';
 import { QUOTA_PROGRESS_HIGH_THRESHOLD, QUOTA_PROGRESS_MEDIUM_THRESHOLD } from './QuotaMeter';
 import { formatLedgerResetDisplay, type LedgerProviderSummary } from '../ledgerModel';
 import type { QuotaTabId } from '../constants';
@@ -124,7 +125,7 @@ export function QuotaLedgerSummary(props: QuotaLedgerSummaryProps) {
                     seg.remainingPercent === null
                       ? '--'
                       : summary.hasWeightedTiers && seg.weight > 1
-                        ? `${seg.remainingPercent}% (${Math.round(seg.remainingPercent * seg.weight)}% / ${seg.weight * 100}%)`
+                        ? `${seg.remainingPercent}% (${Math.round(seg.remainingPercent * seg.weight)}% / ${Math.round(seg.weight * 100)}%)`
                         : `${seg.remainingPercent}%`;
                   return (
                     <span
@@ -146,6 +147,15 @@ export function QuotaLedgerSummary(props: QuotaLedgerSummaryProps) {
                   );
                 })}
               </div>
+
+              {summary.remainingValue && (
+                <div className={styles.valueLine}>
+                  {t('quota_management.ledger_value_left', {
+                    cost: formatUsdCompact(summary.remainingValue.usd),
+                    tokens: formatTokensCompact(summary.remainingValue.tokens),
+                  })}
+                </div>
+              )}
 
               <div className={styles.resetLine}>
                 {resetDisplay ? (

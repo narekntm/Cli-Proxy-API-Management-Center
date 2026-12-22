@@ -1784,7 +1784,8 @@
     "smart_use_soon": "Yakında sıfırlanır",
     "smart_weekly_done": "Haftalık bitti",
     "meta_showing_remaining": "Kalan gösteriliyor",
-    "ledger_left_suffix": "kalan"
+    "ledger_left_suffix": "kalan",
+    "ledger_value_left": "API fiyatlarıyla ≈ {{cost}} kullanım kaldı · {{tokens}} token"
   },
   "routing": {
     "title": "Yönlendirme",

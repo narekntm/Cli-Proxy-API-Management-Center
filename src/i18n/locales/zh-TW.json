@@ -1777,7 +1777,8 @@
     "smart_use_soon": "即將重置",
     "smart_weekly_done": "週額已滿",
     "meta_showing_remaining": "顯示剩餘額度",
-    "ledger_left_suffix": "剩餘"
+    "ledger_left_suffix": "剩餘",
+    "ledger_value_left": "依 API 價格約剩 {{cost}} 用量 · {{tokens}} tokens"
   },
   "routing": {
     "title": "路由編排",
