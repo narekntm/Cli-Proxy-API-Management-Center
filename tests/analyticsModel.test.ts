@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import {
   buildCostTypeSegments,
+  buildHeatmap,
+  computeChange,
   computeChartGeometry,
+  formatChange,
   formatDurationMs,
   formatPercent,
   formatPlanBadge,
@@ -10,7 +13,9 @@ import {
   formatUsd,
   formatUsdAxisTick,
   formatUsdCompact,
+  getCoveredDays,
   getProviderColor,
+  groupErrors,
 } from '@/features/analytics/analyticsModel';
 import { resolveCollectorBaseUrl } from '@/services/api/analytics';
 import type { AnalyticsSeriesPoint } from '@/services/api/analytics';
@@ -49,6 +54,69 @@ describe('analyticsModel formatting', () => {
     expect(formatDurationMs(74_000)).toBe('1m 14s');
   });
 
+  test('compares with the previous period only when there is one', () => {
+    expect(computeChange(150, 100)).toBe(0.5);
+    expect(computeChange(150, 0)).toBeNull();
+    expect(computeChange(150, undefined)).toBeNull();
+
+    expect(formatChange(0.483)).toBe('+48%');
+    expect(formatChange(-0.4)).toBe('−40%');
+    expect(formatChange(0.001)).toBe('±0%');
+    expect(formatChange(13.2)).toBe('14×');
+  });
+
+  test('averages over recorded days, not over the whole range', () => {
+    const now = Date.UTC(2026, 11, 22);
+    const day = 86_400_000;
+    expect(getCoveredDays('30d', now - 90 * day, now)).toBe(30);
+    expect(getCoveredDays('30d', now - 12 * day, now)).toBe(12);
+    expect(getCoveredDays('all', now - 90 * day, now)).toBe(90);
+    // Never extrapolate a daily average from a fraction of a day
+    expect(getCoveredDays('24h', now - day / 4, now)).toBe(1);
+    expect(getCoveredDays('all', null, now)).toBe(1);
+  });
+
+  test('groups error statuses by meaning', () => {
+    expect(
+      groupErrors([
+        { statusCode: 429, count: 20 },
+        { statusCode: 502, count: 15 },
+        { statusCode: 500, count: 10 },
+        { statusCode: 499, count: 3 },
+        { statusCode: 504, count: 2 },
+        { statusCode: 403, count: 1 },
+      ])
+    ).toEqual([
+      { kind: 'server', count: 25 },
+      { kind: 'rate_limited', count: 20 },
+      { kind: 'cancelled', count: 3 },
+      { kind: 'timeout', count: 2 },
+      { kind: 'auth', count: 1 },
+    ]);
+  });
+
+  test('lays activity out Monday first and scales it to the busiest hour', () => {
+    const cell = (weekday: number, hour: number, cost: number, requests: number) => ({
+      weekday,
+      hour,
+      cost,
+      requests,
+      tokens: 0,
+      cacheSavings: 0,
+    });
+    const activity = [cell(0, 23, 100, 1), cell(1, 9, 1, 50)];
+    const { rows, peak } = buildHeatmap(activity, 'cost');
+    expect(rows).toHaveLength(7);
+    expect(rows.every((row) => row.length === 24)).toBe(true);
+    expect(rows[0][9]).toEqual({ weekday: 1, hour: 9, value: 1, level: 1 });
+    expect(rows[6][23]).toEqual({ weekday: 0, hour: 23, value: 100, level: 5 });
+    expect(rows[3][12].level).toBe(0);
+    expect(peak).toMatchObject({ weekday: 0, hour: 23 });
+
+    expect(buildHeatmap(activity, 'health').peak).toMatchObject({ weekday: 1, hour: 9 });
+    expect(buildHeatmap([], 'cost').peak).toBeNull();
+  });
+
   test('builds cost-by-type segments summing to 100%', () => {
     const segs = buildCostTypeSegments({
       input: 20,
@@ -76,8 +144,8 @@ describe('analyticsModel formatting', () => {
         cacheWrite: 500_000,
         cacheSavings: 40,
         byProvider: {
-          claude: { cost: 6, tokens: 12_000_000, requests: 18, cacheRead: 11_000_000, cacheWrite: 500_000 },
-          codex: { cost: 4, tokens: 8_000_000, requests: 12, cacheRead: 7_000_000, cacheWrite: 0 },
+          claude: { cost: 6, tokens: 12_000_000, requests: 18, cacheRead: 11_000_000, cacheWrite: 500_000, cacheSavings: 1 },
+          codex: { cost: 4, tokens: 8_000_000, requests: 12, cacheRead: 7_000_000, cacheWrite: 0, cacheSavings: 1 },
         },
       },
       {
@@ -91,8 +159,8 @@ describe('analyticsModel formatting', () => {
         cacheWrite: 1_000_000,
         cacheSavings: 200,
         byProvider: {
-          claude: { cost: 25, tokens: 60_000_000, requests: 70, cacheRead: 55_000_000, cacheWrite: 1_000_000 },
-          codex: { cost: 15, tokens: 40_000_000, requests: 50, cacheRead: 35_000_000, cacheWrite: 0 },
+          claude: { cost: 25, tokens: 60_000_000, requests: 70, cacheRead: 55_000_000, cacheWrite: 1_000_000, cacheSavings: 1 },
+          codex: { cost: 15, tokens: 40_000_000, requests: 50, cacheRead: 35_000_000, cacheWrite: 0, cacheSavings: 1 },
         },
       },
       {
@@ -106,8 +174,8 @@ describe('analyticsModel formatting', () => {
         cacheWrite: 2_000_000,
         cacheSavings: 400,
         byProvider: {
-          claude: { cost: 50, tokens: 120_000_000, requests: 130, cacheRead: 115_000_000, cacheWrite: 2_000_000 },
-          codex: { cost: 30, tokens: 80_000_000, requests: 90, cacheRead: 75_000_000, cacheWrite: 0 },
+          claude: { cost: 50, tokens: 120_000_000, requests: 130, cacheRead: 115_000_000, cacheWrite: 2_000_000, cacheSavings: 1 },
+          codex: { cost: 30, tokens: 80_000_000, requests: 90, cacheRead: 75_000_000, cacheWrite: 0, cacheSavings: 1 },
         },
       },
     ];

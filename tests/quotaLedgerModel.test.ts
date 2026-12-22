@@ -5,14 +5,40 @@ import {
   buildProviderLedgerSummaries,
   computeLedgerPacePercent,
   extractLedgerRow,
+  forecastLedgerWindow,
   formatLedgerCountdown,
+  isLedgerWindowExpiring,
   maskEmailText,
+  resolveLedgerTone,
+  resolveSeatStatus,
+  resolveSeatValue,
+  type LedgerSeat,
+  type LedgerWindowMetric,
 } from '@/features/quota/ledgerModel';
 import { buildClaudeQuotaFallbackFromSignals } from '@/features/quota/providers/claude/data';
 import type { QuotaFileEntry } from '@/features/quota/logic';
 import type { QuotaCardState } from '@/features/quota/providers';
 
 const t = ((key: string) => key) as unknown as TFunction;
+
+const DAY_MS = 86_400_000;
+
+const seatWith = (patch: Partial<LedgerSeat> = {}): LedgerSeat => ({
+  band: 'active',
+  managed: true,
+  effectiveSharePercent: 0,
+  capacity: null,
+  ...patch,
+});
+
+const weekly = (remainingPercent: number, resetAtMs: number): LedgerWindowMetric => ({
+  id: 'weekly',
+  label: 'Weekly limit',
+  remainingPercent,
+  resetAtMs,
+  resetLabel: null,
+  windowDurationMs: 7 * DAY_MS,
+});
 
 describe('maskEmailText', () => {
   test('masks email addresses inside plain emails and filenames while preserving custom notes', () => {
@@ -26,7 +52,7 @@ describe('maskEmailText', () => {
 });
 
 describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
-  test('orders Claude 7-day overall first, 5-hour second, and model-scoped Fable 5 third with apples-to-apples pool sum', () => {
+  test('orders Claude 7-day overall first, 5-hour second, and model-scoped Fable 5 third', () => {
     const now = Date.UTC(2026, 11, 6, 10, 0, 0);
     const entries: QuotaFileEntry[] = [
       { type: 'claude', file: { name: 'a.json', type: 'claude', email: 'a@example.com' } },
@@ -87,10 +113,10 @@ describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
     ]);
 
     const rowA = extractLedgerRow(entries[0], quotas.get('a.json'), t);
-    expect(rowA.windows.map((w) => [w.id, w.remainingPercent, Boolean(w.muted)])).toEqual([
-      ['seven-day', 79, false],
-      ['five-hour', 100, false],
-      ['seven-day-fable', 58, false],
+    expect(rowA.windows.map((w) => [w.id, w.remainingPercent])).toEqual([
+      ['seven-day', 79],
+      ['five-hour', 100],
+      ['seven-day-fable', 58],
     ]);
 
     const summaries = buildProviderLedgerSummaries(entries, (e) => quotas.get(e.file.name), now, t);
@@ -100,14 +126,9 @@ describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
       credentialCount: 2,
       loadedCount: 2,
       metricLabel: '7-day limit',
-      totalRemainingPercent: 154,
-      maxPercent: 200,
+      remainingPercent: 77,
       soonestResetAtMs: now + 43_200_000,
-      secondarySummary: {
-        label: '7-day Fable 5',
-        totalRemainingPercent: 58,
-        maxPercent: 100,
-      },
+      soonestResetLabel: 'b@example.com',
     });
   });
 
@@ -302,15 +323,8 @@ describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
     expect(summaries).toHaveLength(1);
     expect(summaries[0]).toMatchObject({
       type: 'claude',
-      totalRemainingPercent: 190,
-      maxPercent: 600,
-      weightedRemainingPercent: 32,
-      hasWeightedTiers: true,
-      secondarySummary: {
-        label: 'Weekly Fable 5 limit',
-        totalRemainingPercent: 61,
-        maxPercent: 100,
-      },
+      // (38% × 5 + 0% × 1) / 6
+      remainingPercent: 32,
     });
     expect(summaries[0].segments.map((s) => [s.label, s.weight, s.remainingPercent])).toEqual([
       ['Claude Max 5x', 5, 38],
@@ -329,7 +343,7 @@ describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
       },
     ];
     const max20Summary = buildProviderLedgerSummaries(max20Entries, () => undefined, now, t)[0];
-    expect(max20Summary.maxPercent).toBe(1000);
+    expect(max20Summary.remainingPercent).toBeNull();
     expect(max20Summary.segments[0].weight).toBe(10);
   });
 
@@ -360,8 +374,20 @@ describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
             ],
           } as ClaudeQuotaState)
         : undefined;
-    const ultra = { usd: 2600, tokens: 7e9, weight: 10.6, usageMultiplier: 2 };
-    const max = { usd: 1000, tokens: 3e9, weight: 4.4, usageMultiplier: 2 };
+    const measuredSeat = (usd: number, tokens: number, weight: number) =>
+      seatWith({
+        capacity: { usd, tokens, weight, windows: 2, basis: 'measured' },
+        usageMultiplier: 2,
+        usageMultiplierEndsAtMs: now + 10 * DAY_MS,
+        usage: {
+          window: null,
+          last24h: { usd: 100, tokens: 1e8, requests: 10 },
+          last7d: { usd: 700, tokens: 7e8, requests: 70 },
+          days: [],
+        },
+      });
+    const ultra = measuredSeat(2600, 7e9, 10.6);
+    const max = measuredSeat(1000, 3e9, 4.4);
 
     const [measured] = buildProviderLedgerSummaries(
       entries,
@@ -375,9 +401,15 @@ describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
     );
     expect(measured.credentialCount).toBe(2);
     expect(measured.segments.map((s) => s.weight)).toEqual([10.6, 4.4]);
-    expect(measured.maxPercent).toBe(1500);
+    expect(measured.remainingPercent).toBeCloseTo((25 * 10.6 + 100 * 4.4) / 15, 0);
     // A quarter of Ultra plus all of Max, doubled while usage counts half
     expect(measured.remainingValue).toEqual({ usd: 3300, tokens: 9.5e9 });
+    expect(measured.promotion).toEqual({ factor: 2, endsAtMs: now + 10 * DAY_MS });
+    expect(measured.last24h).toMatchObject({ usd: 200, tokens: 2e8 });
+    expect(measured.dailyAverage).toEqual({ usd: 200, tokens: 2e8 });
+    expect(measured.runwayDays).toBe(16.5);
+    // Both seats reset tomorrow, long before the pool is empty
+    expect(measured.runsOutAtMs).toBeNull();
 
     // One seat without a figure: published plan ratios for the whole pool, and no value claim
     const [fallback] = buildProviderLedgerSummaries(
@@ -389,6 +421,62 @@ describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
     );
     expect(fallback.segments.map((s) => s.weight)).toEqual([10, 5]);
     expect(fallback.remainingValue).toBeNull();
+    expect(fallback.runwayDays).toBeNull();
+
+    // A seat that has not loaded yet must not read as an empty one
+    const [partial] = buildProviderLedgerSummaries(
+      entries,
+      (entry) => (entry.file.name === 'max' ? getQuota(entry) : undefined),
+      now,
+      t
+    );
+    expect(partial).toMatchObject({ loadedCount: 1, remainingPercent: 100 });
+  });
+
+  test('warns when the pool runs dry before any reset and when a leftover is about to expire', () => {
+    const now = Date.UTC(2026, 11, 22, 0, 0, 0);
+    const entries: QuotaFileEntry[] = [
+      { type: 'codex', file: { name: 'seat.json', type: 'codex', note: 'Seat' } },
+    ];
+    const summaryFor = (usedPercent: number, resetAtMs: number, last7dUsd: number) =>
+      buildProviderLedgerSummaries(
+        entries,
+        () =>
+          ({
+            status: 'success',
+            planType: 'team',
+            windows: [
+              { id: 'weekly', label: 'Weekly limit', usedPercent, resetLabel: '-', resetAtMs },
+            ],
+          }) as CodexQuotaState,
+        now,
+        t,
+        new Map([
+          [
+            'seat.json',
+            seatWith({
+              capacity: { usd: 200, tokens: 4e8, weight: 1, windows: 1, basis: 'measured' },
+              usage: {
+                window: null,
+                last24h: { usd: 0, tokens: 0, requests: 0 },
+                last7d: { usd: last7dUsd, tokens: 1e8, requests: 1 },
+                days: [],
+              },
+            }),
+          ],
+        ])
+      )[0];
+
+    // $100 left at $50 a day lasts two days; the reset is four days away
+    const dry = summaryFor(50, now + 4 * DAY_MS, 350);
+    expect(dry.runsOutAtMs).toBe(now + 2 * DAY_MS);
+    expect(dry.expiring).toBeNull();
+
+    // 40% used in six and a half days leaves more than half unused twelve hours from now
+    const spare = summaryFor(40, now + DAY_MS / 2, 70);
+    expect(spare.runsOutAtMs).toBeNull();
+    expect(spare.expiring).toMatchObject({ label: 'Seat', atMs: now + DAY_MS / 2 });
+    expect(spare.expiring?.value.usd).toBeCloseTo(114, 0);
   });
 
   test('clamps and dims 5-hour window to 0% with weekly reset when weekly limit is exhausted', () => {
@@ -412,7 +500,6 @@ describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
     const codex5h = codexRow.windows.find((w) => w.id === 'five-hour')!;
     expect(codex5h.remainingPercent).toBe(0);
     expect(codex5h.blockedByWeekly).toBe(true);
-    expect(codex5h.muted).toBe(true);
     expect(codex5h.resetAtMs).toBe(weeklyReset);
     expect(codex5h.resetLabel).toBe('12/19, 11:12');
     expect(computeLedgerPacePercent(codex5h, now)).toBeNull();
@@ -432,6 +519,74 @@ describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
     expect(claude5h.remainingPercent).toBe(0);
     expect(claude5h.blockedByWeekly).toBe(true);
     expect(claude5h.resetAtMs).toBe(weeklyReset);
+  });
+
+  test('forecasts a window from its pace so far', () => {
+    const now = Date.UTC(2026, 11, 15, 12, 0, 0);
+    expect(forecastLedgerWindow(weekly(0, now + DAY_MS), now)).toEqual({ kind: 'empty' });
+    // Two hours into the week says nothing about the week
+    expect(forecastLedgerWindow(weekly(98, now + 7 * DAY_MS - 7_200_000), now)).toEqual({
+      kind: 'early',
+    });
+    // 60% gone after three days: the other 40% lasts two more, the reset is four away
+    expect(forecastLedgerWindow(weekly(40, now + 4 * DAY_MS), now)).toEqual({
+      kind: 'runs_out',
+      atMs: now + 2 * DAY_MS,
+    });
+    // 30% gone after six days: 35% by the reset
+    expect(forecastLedgerWindow(weekly(70, now + DAY_MS), now)).toEqual({
+      kind: 'lasts',
+      unusedPercent: 65,
+    });
+    expect(
+      forecastLedgerWindow({ ...weekly(70, now + DAY_MS), resetAtMs: null }, now)
+    ).toBeNull();
+  });
+
+  test('colours a bar by its outlook first and by its level only without one', () => {
+    expect(resolveLedgerTone(12, { kind: 'lasts', unusedPercent: 5 })).toBe('good');
+    expect(resolveLedgerTone(60, { kind: 'runs_out', atMs: 0 })).toBe('warn');
+    expect(resolveLedgerTone(5, { kind: 'runs_out', atMs: 0 })).toBe('low');
+    expect(resolveLedgerTone(0, { kind: 'empty' })).toBe('low');
+    expect(resolveLedgerTone(90, null)).toBe('good');
+    expect(resolveLedgerTone(null, null)).toBe('good');
+  });
+
+  test('flags a leftover as expiring only close to the reset', () => {
+    const now = Date.UTC(2026, 11, 15, 12, 0, 0);
+    const outlook = { kind: 'lasts', unusedPercent: 40 } as const;
+    expect(isLedgerWindowExpiring(weekly(50, now + DAY_MS / 2), outlook, now)).toBe(true);
+    expect(isLedgerWindowExpiring(weekly(50, now + 5 * DAY_MS), outlook, now)).toBe(false);
+    expect(
+      isLedgerWindowExpiring(
+        weekly(50, now + DAY_MS / 2),
+        { kind: 'lasts', unusedPercent: 1 },
+        now
+      )
+    ).toBe(false);
+  });
+
+  test('values a seat from its measured capacity and the current metering rate', () => {
+    const capacity = { usd: 1000, tokens: 2e9, weight: 5, windows: 2, basis: 'measured' as const };
+    expect(resolveSeatValue(seatWith({ capacity }), 50)).toEqual({ usd: 500, tokens: 1e9 });
+    expect(resolveSeatValue(seatWith({ capacity, usageMultiplier: 2 }), 50)).toEqual({
+      usd: 1000,
+      tokens: 2e9,
+    });
+    expect(resolveSeatValue(seatWith(), 50)).toBeNull();
+    expect(resolveSeatValue(seatWith({ capacity }), null)).toBeNull();
+    expect(resolveSeatValue(undefined, 50)).toBeNull();
+  });
+
+  test('describes what the balancer is doing with a seat', () => {
+    expect(resolveSeatStatus(seatWith({ effectiveSharePercent: 100 }), false)).toBe('in_use');
+    expect(resolveSeatStatus(seatWith(), false)).toBe('standby');
+    expect(resolveSeatStatus(seatWith({ band: 'fallback' }), false)).toBe('backup');
+    expect(resolveSeatStatus(seatWith({ band: 'low_5h' }), false)).toBe('low_5h');
+    expect(resolveSeatStatus(seatWith({ band: 'cooldown_5h' }), false)).toBe('resting');
+    expect(resolveSeatStatus(seatWith({ band: 'weekly_done' }), false)).toBe('used_up');
+    expect(resolveSeatStatus(seatWith({ effectiveSharePercent: 100 }), true)).toBe('disabled');
+    expect(resolveSeatStatus(undefined, false)).toBeNull();
   });
 
   test('formats exact two-unit countdowns and computes remaining-time pace tick', () => {

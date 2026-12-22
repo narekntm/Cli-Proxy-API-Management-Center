@@ -16,8 +16,6 @@
 .gridLine {
   stroke: var(--border-color);
   stroke-width: 1;
-  stroke-dasharray: 2 4;
-  opacity: 0.65;
 }
 
 .axisBaseline {
@@ -35,7 +33,6 @@
 .crosshair {
   stroke: var(--border-hover);
   stroke-width: 1;
-  stroke-dasharray: 3 3;
 }
 
 .activeDotRing {

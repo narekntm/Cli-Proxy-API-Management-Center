@@ -32,10 +32,39 @@ export interface AnalyticsSummary {
   avgTtftMs: number;
   p50TtftMs: number;
   p95TtftMs: number;
+  /** Output speed after the first token, over successful requests with timing data. */
+  outputTokensPerSecond: number;
+  sessions: number;
+  /** First event in the selection; averages must not count days before recording began. */
+  firstEventMs: number | null;
   activeDays: number;
   activeAccounts: number;
   activeModels: number;
   costByType: CostByTypeSummary;
+}
+
+/** Totals of the equally long period right before the selected range. */
+export interface PreviousPeriod {
+  costTotal: number;
+  costCacheSavings: number;
+  totalTokens: number;
+  requests: number;
+  errorRate: number;
+}
+
+/** Usage summed over one local weekday (0 = Sunday) and hour. */
+export interface ActivityCell {
+  weekday: number;
+  hour: number;
+  cost: number;
+  tokens: number;
+  requests: number;
+  cacheSavings: number;
+}
+
+export interface ErrorCount {
+  statusCode: number;
+  count: number;
 }
 
 export interface SeriesProviderPoint {
@@ -44,6 +73,7 @@ export interface SeriesProviderPoint {
   requests: number;
   cacheRead: number;
   cacheWrite: number;
+  cacheSavings: number;
 }
 
 export interface AnalyticsSeriesPoint {
@@ -79,6 +109,7 @@ export interface BreakdownRow {
   costCacheSavings: number;
   avgLatencyMs: number;
   avgTtftMs: number;
+  outputTokensPerSecond: number;
   shareOfCost: number;
   shareOfTokens: number;
 }
@@ -131,10 +162,16 @@ export interface AnalyticsMeta {
 
 export interface AnalyticsResponse {
   summary: AnalyticsSummary;
+  /** Null when there is no complete earlier period to compare with. */
+  previous: PreviousPeriod | null;
   series: AnalyticsSeriesPoint[];
+  activity: ActivityCell[];
+  errors: ErrorCount[];
   byProvider: BreakdownRow[];
   byAccount: BreakdownRow[];
   byModel: BreakdownRow[];
+  byClient: BreakdownRow[];
+  byEffort: BreakdownRow[];
   recentEvents: RecentEventItem[];
   filters: AnalyticsFilterOptions;
   meta: AnalyticsMeta;
@@ -198,6 +235,23 @@ export interface BalancerSeatCapacity {
   basis: 'measured' | 'same_plan' | 'plan_ratio';
 }
 
+export interface UsageTotals {
+  /** API-equivalent cost. */
+  usd: number;
+  tokens: number;
+  requests: number;
+}
+
+/** What one seat has delivered recently. */
+export interface SeatUsage {
+  /** Since the current weekly window opened; null while its reset time is unknown. */
+  window: UsageTotals | null;
+  last24h: UsageTotals;
+  last7d: UsageTotals;
+  /** The latest local days, oldest first, including days without usage. */
+  days: Array<{ day: string; usd: number; tokens: number }>;
+}
+
 export interface BalancerAccountStatus {
   name: string;
   id: string;
@@ -225,6 +279,10 @@ export interface BalancerAccountStatus {
   capacity?: BalancerSeatCapacity | null;
   /** How much usage one unit of quota buys right now (2 while a promotion counts usage half). */
   usageMultiplier?: number;
+  /** When that promotion ends; null at the normal rate. */
+  usageMultiplierEndsAtMs?: number | null;
+  /** Present on `GET /api/balancer` only. */
+  usage?: SeatUsage;
   currentPriority: number;
   currentWeight: number | null;
   targetPriority: number;

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { AnalyticsSeriesPoint, AnalyticsViewMode } from '@/services/api/analytics';
 import {
   computeChartGeometry,
+  formatMetricValue,
   formatPercent,
   formatProviderLabel,
   formatTokensCompact,
@@ -26,13 +27,7 @@ const CHART_HEIGHT = 240;
 function formatAxisTick(value: number, maxValue: number, mode: AnalyticsViewMode): string {
   if (mode === 'cost' || mode === 'cache') return formatUsdAxisTick(value, maxValue);
   if (mode === 'tokens') return formatTokensCompact(value);
-  return value >= 1000 ? `${(value / 1000).toFixed(1)}K` : String(Math.round(value));
-}
-
-function formatPointValue(value: number, mode: AnalyticsViewMode): string {
-  if (mode === 'cost' || mode === 'cache') return formatUsd(value);
-  if (mode === 'tokens') return formatTokensCompact(value);
-  return value.toLocaleString('en-US');
+  return value >= 1000 ? `${Number((value / 1000).toFixed(1))}K` : String(Math.round(value));
 }
 
 export function AnalyticsChart({ series, mode, providers, bucketUnit }: AnalyticsChartProps) {
@@ -64,9 +59,8 @@ export function AnalyticsChart({ series, mode, providers, bucketUnit }: Analytic
 
   const singleStroke = useMemo(() => {
     if (providers.length === 1) return getProviderColor(providers[0]);
-    if (mode === 'cache') return '#10b981';
     return 'var(--primary-color)';
-  }, [mode, providers]);
+  }, [providers]);
 
   const handleMouseMove = (event: MouseEvent<SVGSVGElement>) => {
     if (series.length === 0) return;
@@ -194,7 +188,7 @@ export function AnalyticsChart({ series, mode, providers, bucketUnit }: Analytic
                 key={`err-${idx}`}
                 cx={pt.x}
                 cy={pt.y}
-                r={3.5}
+                r={4}
                 className={styles.errorDot}
               />
             ) : null
@@ -269,26 +263,36 @@ export function AnalyticsChart({ series, mode, providers, bucketUnit }: Analytic
             <span>
               {bucketUnit === 'hour' ? activePoint.bucket.replace('T', ' ') : activePoint.bucket}
             </span>
-            <strong>{formatPointValue(getSeriesPointValue(activePoint, mode), mode)}</strong>
+            <strong>{formatMetricValue(getSeriesPointValue(activePoint, mode), mode)}</strong>
           </div>
 
           <div className={styles.tooltipRows}>
-            <div className={styles.tooltipRow}>
-              <span>{t('analytics.col_cost')}</span>
-              <span>{formatUsd(activePoint.cost)}</span>
-            </div>
-            <div className={styles.tooltipRow}>
-              <span>{t('analytics.col_tokens')}</span>
-              <span>{formatTokensCompact(activePoint.tokens)}</span>
-            </div>
-            <div className={styles.tooltipRow}>
-              <span>{t('analytics.col_requests')}</span>
-              <span>
-                {activePoint.requests.toLocaleString('en-US')}
-                {activePoint.failedRequests > 0 ? ` (${activePoint.failedRequests} err)` : ''}
-              </span>
-            </div>
-            {activePoint.cacheSavings > 0 && (
+            {/* The selected metric is already the tooltip's headline. */}
+            {mode !== 'cost' && (
+              <div className={styles.tooltipRow}>
+                <span>{t('analytics.col_cost')}</span>
+                <span>{formatUsd(activePoint.cost)}</span>
+              </div>
+            )}
+            {mode !== 'tokens' && (
+              <div className={styles.tooltipRow}>
+                <span>{t('analytics.col_tokens')}</span>
+                <span>{formatTokensCompact(activePoint.tokens)}</span>
+              </div>
+            )}
+            {mode !== 'health' && (
+              <div className={styles.tooltipRow}>
+                <span>{t('analytics.col_requests')}</span>
+                <span>{activePoint.requests.toLocaleString('en-US')}</span>
+              </div>
+            )}
+            {activePoint.failedRequests > 0 && (
+              <div className={styles.tooltipRow}>
+                <span>{t('analytics.chart_failed')}</span>
+                <span>{activePoint.failedRequests.toLocaleString('en-US')}</span>
+              </div>
+            )}
+            {mode !== 'cache' && activePoint.cacheSavings > 0 && (
               <div className={styles.tooltipRow}>
                 <span>{t('analytics.cache_saved_short')}</span>
                 <span className={styles.tooltipGood}>{formatUsd(activePoint.cacheSavings)}</span>
@@ -318,7 +322,7 @@ export function AnalyticsChart({ series, mode, providers, bucketUnit }: Analytic
                       />
                       {formatProviderLabel(prov)}
                     </span>
-                    <span>{formatPointValue(v, mode)}</span>
+                    <span>{formatMetricValue(v, mode)}</span>
                   </div>
                 );
               })}

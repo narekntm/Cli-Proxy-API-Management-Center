@@ -42,6 +42,9 @@ export function QuotaHeader(props: QuotaHeaderProps) {
         <h1 className={styles.title} data-reveal>
           {t('quota_management.title')}
         </h1>
+        <p className={styles.subtitle} data-reveal>
+          {t('quota_management.subtitle')}
+        </p>
         <p className={styles.meta} data-reveal>
           <span className={styles.metaTotal}>
             {t('quota_management.meta_credentials', { count: totalCount })}
@@ -62,12 +65,6 @@ export function QuotaHeader(props: QuotaHeaderProps) {
               </span>
             </>
           )}
-          <span className={styles.metaDot} aria-hidden="true">
-            ·
-          </span>
-          <span className={styles.metaMuted}>
-            {t('quota_management.meta_showing_remaining')}
-          </span>
         </p>
       </div>
       <div className={styles.actions} data-reveal>

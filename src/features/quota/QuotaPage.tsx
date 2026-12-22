@@ -47,7 +47,7 @@ import {
   type QuotaTabId,
   type QuotaViewMode,
 } from './constants';
-import { buildProviderLedgerSummaries, type LedgerSeatCapacity } from './ledgerModel';
+import { buildProviderLedgerSummaries, type LedgerSeat } from './ledgerModel';
 import {
   buildTabCounts,
   canRefreshQuotaAfterList,
@@ -72,7 +72,6 @@ import { useQuotaBatchLoader } from './hooks/useQuotaBatchLoader';
 import { readQuotaUiState, writeQuotaUiState } from './uiState';
 import styles from './QuotaPage.module.scss';
 
-const TAB_IDS: string[] = ['all', ...QUOTA_TAB_ORDER];
 const SKELETON_CARD_COUNT = 6;
 
 /**
@@ -118,7 +117,6 @@ export function QuotaPage() {
   );
   const [viewMode, setViewMode] = useState<QuotaViewMode>(readStoredViewMode);
   const [showEmails, setShowEmails] = useState<boolean>(readStoredShowEmails);
-  const [showSecondaryClaude, setShowSecondaryClaude] = useState(false);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [layout, setLayout] = useState<CardLayout>(() => readCardLayout(QUOTA_CARD_LAYOUT_KEY));
@@ -164,37 +162,24 @@ export function QuotaPage() {
 
   useHeaderRefresh(loadFiles);
 
-  // Seat sizes the usage collector learned. Optional: without it the ledger uses plan ratios.
-  const [seatCapacities, setSeatCapacities] = useState<ReadonlyMap<string, LedgerSeatCapacity>>(
-    () => new Map()
-  );
+  // Seat sizes and recent usage from the usage collector. Optional: without it the ledger falls
+  // back to plan ratios and shows percentages only.
+  const [seats, setSeats] = useState<ReadonlyMap<string, LedgerSeat>>(() => new Map());
+  const minute = useNow(viewMode === 'ledger');
   useEffect(() => {
-    if (connectionStatus !== 'connected' || files.length === 0) return;
+    if (connectionStatus !== 'connected' || viewMode !== 'ledger' || files.length === 0) return;
     const controller = new AbortController();
     analyticsApi
       .getBalancerStatus(controller.signal)
       .then((status) => {
         if (controller.signal.aborted) return;
-        setSeatCapacities(
-          new Map(
-            status.accounts.flatMap((account) =>
-              account.capacity
-                ? [
-                    [
-                      account.name,
-                      { ...account.capacity, usageMultiplier: account.usageMultiplier ?? 1 },
-                    ] as const,
-                  ]
-                : []
-            )
-          )
-        );
+        setSeats(new Map(status.accounts.map((account) => [account.name, account])));
       })
       .catch(() => {
-        if (!controller.signal.aborted) setSeatCapacities(new Map());
+        if (!controller.signal.aborted) setSeats(new Map());
       });
     return () => controller.abort();
-  }, [connectionStatus, files]);
+  }, [connectionStatus, files, minute, viewMode]);
 
   useEffect(() => {
     void loadFiles();
@@ -261,6 +246,11 @@ export function QuotaPage() {
 
   const entries = useMemo(() => classifyQuotaFiles(files), [files]);
   const tabCounts = useMemo(() => buildTabCounts(entries), [entries]);
+  // Only providers that have accounts, plus the open tab in case its last account just went away.
+  const tabIds = useMemo(
+    () => ['all', ...QUOTA_TAB_ORDER.filter((type) => tabCounts[type] > 0 || type === tab)],
+    [tab, tabCounts]
+  );
   // Account-level settings span every page and tab, so count over all entries.
   const codexCreditOverageCounts = useMemo(
     () =>
@@ -370,9 +360,9 @@ export function QuotaPage() {
   const ledgerSummaries = useMemo(
     () =>
       viewMode === 'ledger'
-        ? buildProviderLedgerSummaries(sortedSummaryEntries, getQuota, ledgerNow, t, seatCapacities)
+        ? buildProviderLedgerSummaries(sortedSummaryEntries, getQuota, ledgerNow, t, seats)
         : [],
-    [sortedSummaryEntries, getQuota, ledgerNow, t, viewMode, seatCapacities]
+    [sortedSummaryEntries, getQuota, ledgerNow, t, viewMode, seats]
   );
 
   const { loadedCount, attentionCount } = useMemo(() => {
@@ -570,7 +560,7 @@ export function QuotaPage() {
         {/* 提供商导航与视图切换：Ledger 下把模式下拉直接挂在 tabsRow 右侧。 */}
         <div className={styles.tabsRow} data-reveal>
           <ProviderTabs
-            types={TAB_IDS}
+            types={tabIds}
             counts={tabCounts}
             active={tab}
             resolvedTheme={resolvedTheme}
@@ -578,7 +568,7 @@ export function QuotaPage() {
           />
           <div className={styles.tabsRightControls}>
             {viewMode === 'ledger' && (
-              <div className={styles.sort}>
+              <div className={styles.viewModeSelect}>
                 <Select
                   value={sortMode}
                   options={sortOptions}
@@ -655,8 +645,6 @@ export function QuotaPage() {
             activeTab={tab}
             resolvedTheme={resolvedTheme}
             nowMs={ledgerNow}
-            showSecondaryClaude={showSecondaryClaude}
-            onToggleSecondaryClaude={() => setShowSecondaryClaude((prev) => !prev)}
             onSelectTab={handleTabChange}
           />
         )}
@@ -699,12 +687,11 @@ export function QuotaPage() {
           <QuotaLedger
             entries={sortedEntries}
             getQuota={getQuota}
+            seats={seats}
             nowMs={ledgerNow}
             canRefresh={canUseActions}
             resettingQuotaName={resettingQuotaName}
             showEmails={showEmails}
-            showSecondaryClaude={showSecondaryClaude}
-            sortMode={sortMode}
             onRefresh={(entry) => void refreshQuota(entry.file, QUOTA_ADAPTERS[entry.type])}
             onReset={(entry) => resetQuota(entry.file, QUOTA_ADAPTERS[entry.type])}
           />

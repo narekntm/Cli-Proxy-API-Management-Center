@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { ProviderArtwork } from '@/components/common/ProviderArtwork';
+import { IconTimer } from '@/components/ui/icons';
 import type { ResolvedTheme } from '@/types';
 import {
   getAuthFileIcon,
@@ -8,9 +9,10 @@ import {
   isThemeSurfaceIconProvider,
 } from '@/features/authFiles/constants';
 import { formatTokensCompact, formatUsdCompact } from '@/features/analytics/analyticsModel';
-import { QUOTA_PROGRESS_HIGH_THRESHOLD, QUOTA_PROGRESS_MEDIUM_THRESHOLD } from './QuotaMeter';
+import { formatInstantShort } from '@/utils/quota';
 import { formatLedgerResetDisplay, type LedgerProviderSummary } from '../ledgerModel';
 import type { QuotaTabId } from '../constants';
+import { LEDGER_TONE_COLOR } from './ledgerTone';
 import styles from './QuotaLedgerSummary.module.scss';
 
 export type QuotaLedgerSummaryProps = {
@@ -18,190 +20,177 @@ export type QuotaLedgerSummaryProps = {
   activeTab: QuotaTabId;
   resolvedTheme: ResolvedTheme;
   nowMs: number;
-  showSecondaryClaude: boolean;
-  onToggleSecondaryClaude: () => void;
   onSelectTab: (tab: QuotaTabId) => void;
 };
 
-const segmentToneClass = (percent: number | null): string => {
-  if (percent === null || percent <= 0) return styles.segmentEmpty;
-  if (percent >= QUOTA_PROGRESS_HIGH_THRESHOLD) return styles.segmentHigh;
-  if (percent >= QUOTA_PROGRESS_MEDIUM_THRESHOLD) return styles.segmentMedium;
-  return styles.segmentLow;
-};
+/** Every weekly limit has reset by then, so a longer runway says nothing more. */
+const MAX_RUNWAY_DAYS = 7;
 
 export function QuotaLedgerSummary(props: QuotaLedgerSummaryProps) {
-  const {
-    summaries,
-    activeTab,
-    resolvedTheme,
-    nowMs,
-    showSecondaryClaude,
-    onToggleSecondaryClaude,
-    onSelectTab,
-  } = props;
+  const { summaries, activeTab, resolvedTheme, nowMs, onSelectTab } = props;
   const { t, i18n } = useTranslation();
 
-  if (summaries.length === 0) return null;
-
   return (
-    <section
-      className={styles.strip}
-      aria-label={t('quota_management.ledger_pool_summary_label')}
-    >
+    <section className={styles.cards} aria-label={t('quota_management.ledger_pool_summary_label')}>
       {summaries.map((summary) => {
         const typeLabel = getTypeLabel(t, summary.type);
-        const iconSrc = getAuthFileIcon(summary.type, resolvedTheme);
         const isActive = activeTab === summary.type;
-        const resetDisplay =
+        const { remainingPercent, remainingValue, last24h, dailyAverage, runwayDays } = summary;
+        const reset =
           summary.soonestResetAtMs !== null
             ? formatLedgerResetDisplay(null, summary.soonestResetAtMs, nowMs, i18n.resolvedLanguage)
             : null;
+        const percentText = remainingPercent === null ? '--' : `${remainingPercent}%`;
 
         return (
-          <div
+          <article
             key={summary.type}
-            className={`${styles.tile} ${isActive ? styles.tileActive : ''}`}
+            className={`${styles.card} ${isActive ? styles.cardActive : ''}`}
           >
-            <button
-              type="button"
-              className={styles.tileMain}
-              onClick={() => onSelectTab(isActive ? 'all' : summary.type)}
-              aria-pressed={isActive}
-            >
-              <div className={styles.tileHeader}>
-                <span className={styles.providerTitle}>
-                  <span
-                    className={styles.iconWrap}
-                    style={
-                      isThemeSurfaceIconProvider(summary.type)
-                        ? { background: getThemeSurfaceIconBackground(resolvedTheme) }
-                        : undefined
-                    }
+            <header className={styles.header}>
+              <button
+                type="button"
+                className={styles.provider}
+                onClick={() => onSelectTab(isActive ? 'all' : summary.type)}
+                aria-pressed={isActive}
+              >
+                <span
+                  className={styles.iconWrap}
+                  style={
+                    isThemeSurfaceIconProvider(summary.type)
+                      ? { background: getThemeSurfaceIconBackground(resolvedTheme) }
+                      : undefined
+                  }
+                >
+                  <ProviderArtwork
+                    provider={summary.type}
+                    src={getAuthFileIcon(summary.type, resolvedTheme)}
+                    className={styles.icon}
                   >
-                    <ProviderArtwork provider={summary.type} src={iconSrc} className={styles.icon}>
-                      <span className={styles.iconFallback}>
-                        {typeLabel.slice(0, 1).toUpperCase()}
-                      </span>
-                    </ProviderArtwork>
-                  </span>
-                  <span className={styles.providerName}>{typeLabel}</span>
-                </span>
-                <span className={styles.credCount}>
-                  {t('quota_management.ledger_credential_count', {
-                    count: summary.credentialCount,
-                  })}
-                </span>
-              </div>
-
-              <div className={styles.metricLabel}>{summary.metricLabel}</div>
-
-              <div className={styles.heroRow}>
-                <span className={styles.heroValue}>
-                  {summary.totalRemainingPercent === null
-                    ? '--'
-                    : `${summary.totalRemainingPercent}%`}
-                </span>
-                <span className={styles.heroMax}>
-                  {t('quota_management.ledger_of_max', { max: `${summary.maxPercent}%` })}
-                  {!summary.hasWeightedTiers && summary.totalRemainingPercent !== null
-                    ? ` ${t('quota_management.ledger_left_suffix')}`
-                    : ''}
-                </span>
-                {summary.hasWeightedTiers && summary.weightedRemainingPercent !== null && (
-                  <span className={styles.heroShare}>
-                    ({summary.weightedRemainingPercent}% {t('quota_management.ledger_left_suffix')})
-                  </span>
-                )}
-              </div>
-
-              <div className={styles.segments} aria-hidden="true">
-                {summary.segments.map((seg) => {
-                  const weightedLabel =
-                    summary.hasWeightedTiers && seg.weight !== 1
-                      ? `${seg.label} (${seg.weight}×)`
-                      : seg.label;
-                  const valuePart =
-                    seg.remainingPercent === null
-                      ? '--'
-                      : summary.hasWeightedTiers && seg.weight > 1
-                        ? `${seg.remainingPercent}% (${Math.round(seg.remainingPercent * seg.weight)}% / ${Math.round(seg.weight * 100)}%)`
-                        : `${seg.remainingPercent}%`;
-                  return (
-                    <span
-                      key={seg.key}
-                      className={styles.segmentTrack}
-                      style={{ flexGrow: seg.weight }}
-                      title={`${weightedLabel}: ${valuePart}`}
-                    >
-                      <span
-                        className={`${styles.segmentFill} ${segmentToneClass(seg.remainingPercent)}`}
-                        style={{
-                          width:
-                            seg.remainingPercent === null
-                              ? '0%'
-                              : `${Math.max(0, Math.min(100, seg.remainingPercent))}%`,
-                        }}
-                      />
+                    <span className={styles.iconFallback}>
+                      {typeLabel.slice(0, 1).toUpperCase()}
                     </span>
-                  );
-                })}
-              </div>
+                  </ProviderArtwork>
+                </span>
+                {typeLabel}
+              </button>
+              {summary.promotion && (
+                <span
+                  className={styles.promotion}
+                  title={t('quota_management.promotion_hint')}
+                >
+                  {summary.promotion.endsAtMs === null
+                    ? t('quota_management.promotion', { factor: summary.promotion.factor })
+                    : t('quota_management.promotion_until', {
+                        factor: summary.promotion.factor,
+                        date: formatInstantShort(summary.promotion.endsAtMs),
+                      })}
+                </span>
+              )}
+            </header>
 
-              {summary.remainingValue && (
-                <div className={styles.valueLine}>
-                  {t('quota_management.ledger_value_left', {
-                    cost: formatUsdCompact(summary.remainingValue.usd),
-                    tokens: formatTokensCompact(summary.remainingValue.tokens),
-                  })}
+            <div>
+              <div className={styles.hero}>
+                <strong className={styles.heroValue}>
+                  {remainingValue ? `≈ ${formatUsdCompact(remainingValue.usd)}` : percentText}
+                </strong>
+                <span className={styles.heroLabel}>{t('quota_management.left_this_week')}</span>
+              </div>
+              <p className={styles.heroSub}>
+                {remainingValue
+                  ? t('quota_management.pool_left', {
+                      tokens: formatTokensCompact(remainingValue.tokens),
+                      percent: percentText,
+                    })
+                  : summary.metricLabel}
+              </p>
+            </div>
+
+            <ul className={styles.segments}>
+              {summary.segments.map((segment) => (
+                <li key={segment.key} style={{ flexGrow: segment.weight }}>
+                  <span className={styles.segmentTrack} aria-hidden="true">
+                    <span
+                      className={styles.segmentFill}
+                      style={{
+                        width: `${segment.remainingPercent ?? 0}%`,
+                        backgroundColor: LEDGER_TONE_COLOR[segment.tone],
+                      }}
+                    />
+                  </span>
+                  <span className={styles.segmentLabel} title={segment.label}>
+                    <span className={styles.segmentName}>{segment.label}</span>
+                    <strong>
+                      {segment.remainingPercent === null ? '--' : `${segment.remainingPercent}%`}
+                    </strong>
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            <dl className={styles.stats}>
+              {last24h && (
+                <div>
+                  <dt>{t('quota_management.used_last_24h')}</dt>
+                  <dd>
+                    {formatUsdCompact(last24h.usd)}
+                    <span>
+                      {t('quota_management.token_amount', {
+                        tokens: formatTokensCompact(last24h.tokens),
+                      })}
+                    </span>
+                  </dd>
                 </div>
               )}
-
-              <div className={styles.resetLine}>
-                {resetDisplay ? (
-                  <>
-                    {resetDisplay.relative && (
-                      <span className={styles.resetRelative}>{resetDisplay.relative}</span>
-                    )}
-                    {resetDisplay.relative && (
-                      <span className={styles.resetDot} aria-hidden="true">
-                        ·
-                      </span>
-                    )}
-                    <span className={styles.resetAbsolute}>{resetDisplay.absolute}</span>
-                  </>
-                ) : (
-                  <span className={styles.resetAbsolute}>
-                    {summary.loadedCount > 0
+              {runwayDays !== null && dailyAverage && (
+                <div>
+                  <dt>{t('quota_management.runway')}</dt>
+                  <dd>
+                    {runwayDays >= MAX_RUNWAY_DAYS
+                      ? t('quota_management.runway_over_week')
+                      : t('quota_management.runway_days', {
+                          days: runwayDays.toLocaleString(i18n.resolvedLanguage, {
+                            maximumFractionDigits: 1,
+                          }),
+                        })}
+                    <span>
+                      {t('quota_management.runway_rate', {
+                        cost: formatUsdCompact(dailyAverage.usd),
+                      })}
+                    </span>
+                  </dd>
+                </div>
+              )}
+              <div>
+                <dt>{t('quota_management.next_reset')}</dt>
+                <dd>
+                  {reset
+                    ? (reset.relative ?? reset.absolute)
+                    : summary.loadedCount > 0
                       ? t('quota_management.ledger_no_reset_pending')
                       : t('quota_management.ledger_waiting_load')}
-                  </span>
-                )}
+                  {reset && summary.soonestResetLabel && (
+                    <span>{summary.soonestResetLabel}</span>
+                  )}
+                </dd>
               </div>
-            </button>
+            </dl>
 
-            {summary.secondarySummary && (
-              <div className={styles.secondaryFooter}>
-                <span className={styles.secondaryMetric}>
-                  <span>{summary.secondarySummary.label}</span>
-                  <strong className={styles.secondaryValue}>
-                    {summary.secondarySummary.totalRemainingPercent}%{' '}
-                    {t('quota_management.ledger_left_suffix')}
-                  </strong>
-                </span>
-                <button
-                  type="button"
-                  className={styles.secondaryToggle}
-                  onClick={onToggleSecondaryClaude}
-                  aria-pressed={showSecondaryClaude}
-                >
-                  {showSecondaryClaude
-                    ? t('quota_management.ledger_hide')
-                    : t('quota_management.ledger_show')}
-                </button>
-              </div>
+            {(summary.expiring || summary.runsOutAtMs !== null) && (
+              <p className={styles.alert}>
+                <IconTimer size={15} aria-hidden="true" />
+                {summary.expiring
+                  ? t('quota_management.expiring', {
+                      cost: formatUsdCompact(summary.expiring.value.usd),
+                      account: summary.expiring.label,
+                      time: formatInstantShort(summary.expiring.atMs),
+                    })
+                  : t('quota_management.pool_runs_out', {
+                      time: formatInstantShort(summary.runsOutAtMs as number),
+                    })}
+              </p>
             )}
-          </div>
+          </article>
         );
       })}
     </section>

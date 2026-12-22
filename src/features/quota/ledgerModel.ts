@@ -5,6 +5,7 @@
  */
 
 import type { TFunction } from 'i18next';
+import type { BalancerAccountStatus, UsageTotals } from '@/services/api/analytics';
 import type {
   AntigravityQuotaState,
   ClaudeQuotaState,
@@ -41,7 +42,6 @@ export type LedgerWindowMetric = {
   remainingPercent: number | null;
   resetAtMs: number | null;
   resetLabel: string | null;
-  muted?: boolean;
   blockedByWeekly?: boolean;
   windowDurationMs?: number;
 };
@@ -98,6 +98,54 @@ export function computeLedgerPacePercent(
   return Math.min(98, Math.max(2, Math.round((remainingMs / metric.windowDurationMs) * 100)));
 }
 
+/**
+ * Where a window is heading at its own average pace so far:
+ * - empty: nothing left until the reset
+ * - early: too little of the window has passed to say
+ * - runs_out: used up at `atMs`, before the reset
+ * - lasts: `unusedPercent` of the window is still there when it resets
+ */
+export type LedgerOutlook =
+  | { kind: 'empty' }
+  | { kind: 'early' }
+  | { kind: 'runs_out'; atMs: number }
+  | { kind: 'lasts'; unusedPercent: number };
+
+const MIN_ELAPSED_SHARE = 0.1;
+
+export function forecastLedgerWindow(
+  metric: LedgerWindowMetric,
+  nowMs: number
+): LedgerOutlook | null {
+  const { remainingPercent, resetAtMs, windowDurationMs } = metric;
+  if (remainingPercent === null) return null;
+  if (remainingPercent <= 0) return { kind: 'empty' };
+  if (resetAtMs === null || resetAtMs <= nowMs || !windowDurationMs) return null;
+  const elapsedMs = windowDurationMs - (resetAtMs - nowMs);
+  if (elapsedMs < windowDurationMs * MIN_ELAPSED_SHARE) return { kind: 'early' };
+  const percentPerMs = (100 - remainingPercent) / elapsedMs;
+  const unusedPercent = 100 - percentPerMs * windowDurationMs;
+  return unusedPercent > 0
+    ? { kind: 'lasts', unusedPercent: Math.round(unusedPercent) }
+    : { kind: 'runs_out', atMs: nowMs + remainingPercent / percentPerMs };
+}
+
+/** good: lasts until the reset. warn: runs out first. low: nearly empty and running out. */
+export type LedgerTone = 'good' | 'warn' | 'low';
+
+const LOW_PERCENT = 10;
+const FALLBACK_WARN_PERCENT = 30;
+
+export function resolveLedgerTone(
+  remainingPercent: number | null,
+  outlook: LedgerOutlook | null
+): LedgerTone {
+  if (remainingPercent === null || outlook?.kind === 'lasts') return 'good';
+  if (remainingPercent < LOW_PERCENT) return 'low';
+  if (outlook) return outlook.kind === 'runs_out' ? 'warn' : 'good';
+  return remainingPercent < FALLBACK_WARN_PERCENT ? 'warn' : 'good';
+}
+
 export type LedgerManualResets = {
   availableCount: number | null;
   nextResetAtMs: number | null;
@@ -114,33 +162,107 @@ export type LedgerSegment = {
   remainingPercent: number | null;
   label: string;
   weight: number;
+  tone: LedgerTone;
 };
 
-/** Weekly capacity of one seat, learned by the usage collector. */
-export type LedgerSeatCapacity = {
-  usd: number;
-  tokens: number;
-  weight: number;
-  usageMultiplier: number;
-};
+/** What the usage collector knows about one seat. */
+export type LedgerSeat = Pick<
+  BalancerAccountStatus,
+  | 'band'
+  | 'managed'
+  | 'effectiveSharePercent'
+  | 'capacity'
+  | 'usageMultiplier'
+  | 'usageMultiplierEndsAtMs'
+  | 'usage'
+>;
+
+export type LedgerValue = { usd: number; tokens: number };
+
+/** Approximate usage a share of the seat's weekly limit still buys, at API prices. */
+export function resolveSeatValue(
+  seat: LedgerSeat | undefined,
+  percent: number | null | undefined
+): LedgerValue | null {
+  if (!seat?.capacity || typeof percent !== 'number') return null;
+  const share = (percent / 100) * (seat.usageMultiplier ?? 1);
+  return { usd: seat.capacity.usd * share, tokens: seat.capacity.tokens * share };
+}
+
+/** What the balancer is doing with a seat, in the reader's terms. */
+export type LedgerSeatStatus =
+  | 'in_use'
+  | 'standby'
+  | 'backup'
+  | 'low_5h'
+  | 'resting'
+  | 'used_up'
+  | 'disabled';
+
+export function resolveSeatStatus(
+  seat: LedgerSeat | undefined,
+  disabled: boolean
+): LedgerSeatStatus | null {
+  if (disabled || seat?.band === 'disabled') return 'disabled';
+  if (!seat || seat.band === 'unknown') return null;
+  if (seat.band === 'weekly_done') return 'used_up';
+  if (seat.band === 'cooldown_5h') return 'resting';
+  if (!seat.managed || seat.effectiveSharePercent > 0) return 'in_use';
+  if (seat.band === 'low_5h') return 'low_5h';
+  return seat.band === 'fallback' ? 'backup' : 'standby';
+}
 
 export type LedgerProviderSummary = {
   type: QuotaProviderType;
   credentialCount: number;
   loadedCount: number;
   metricLabel: string;
-  totalRemainingPercent: number | null;
-  maxPercent: number;
-  weightedRemainingPercent: number | null;
-  hasWeightedTiers: boolean;
+  /** Share of the pool's capacity still left, with each seat counted by its size. */
+  remainingPercent: number | null;
   segments: LedgerSegment[];
   /** Usage still available this week at API prices; null unless every seat's capacity is known. */
-  remainingValue: { usd: number; tokens: number } | null;
+  remainingValue: LedgerValue | null;
+  /** Recorded usage of all accounts together; null without the usage collector. */
+  last24h: LedgerValue | null;
+  dailyAverage: LedgerValue | null;
+  /** How long the remaining usage lasts at the average of the last seven days. */
+  runwayDays: number | null;
+  /** When the whole pool is used up at that pace, if that is before any account resets. */
+  runsOutAtMs: number | null;
+  /** A promotion that makes usage count for less. */
+  promotion: { factor: number; endsAtMs: number | null } | null;
   soonestResetAtMs: number | null;
-  secondarySummary?: {
-    label: string;
-    totalRemainingPercent: number;
-    maxPercent: number;
+  soonestResetLabel: string | null;
+  /** The seat whose leftover is about to expire, when that is worth acting on. */
+  expiring: { label: string; value: LedgerValue; atMs: number } | null;
+};
+
+const EXPIRING_SOON_MS = 24 * 60 * 60 * 1000;
+const EXPIRING_MIN_PERCENT = 10;
+
+/** Whether a sizeable leftover is on course to expire unused within a day. */
+export function isLedgerWindowExpiring(
+  metric: LedgerWindowMetric,
+  outlook: LedgerOutlook | null,
+  nowMs: number
+): boolean {
+  return (
+    outlook?.kind === 'lasts' &&
+    outlook.unusedPercent >= EXPIRING_MIN_PERCENT &&
+    metric.resetAtMs !== null &&
+    metric.resetAtMs - nowMs <= EXPIRING_SOON_MS
+  );
+}
+
+const sumUsage = (
+  seats: ReadonlyArray<LedgerSeat | undefined>,
+  pick: (usage: NonNullable<LedgerSeat['usage']>) => UsageTotals
+): LedgerValue | null => {
+  const totals = seats.flatMap((seat) => (seat?.usage ? [pick(seat.usage)] : []));
+  if (totals.length === 0) return null;
+  return {
+    usd: totals.reduce((sum, usage) => sum + usage.usd, 0),
+    tokens: totals.reduce((sum, usage) => sum + usage.tokens, 0),
   };
 };
 
@@ -217,16 +339,12 @@ export function extractLedgerRow(
       const fiveHour = rawWindows.find((w) => w.id === 'five-hour');
       const sevenDay = rawWindows.find((w) => w.id === 'seven-day');
 
-      const toMetric = (
-        w: (typeof rawWindows)[number],
-        muted = false
-      ): LedgerWindowMetric => ({
+      const toMetric = (w: (typeof rawWindows)[number]): LedgerWindowMetric => ({
         id: w.id,
         label: resolveWindowLabel(w.label, w.labelKey, t),
         remainingPercent: remainingFromUsed(w.usedPercent),
         resetAtMs: typeof w.resetAtMs === 'number' && Number.isFinite(w.resetAtMs) ? w.resetAtMs : null,
         resetLabel: w.resetLabel && w.resetLabel !== '-' ? w.resetLabel : null,
-        muted,
         windowDurationMs:
           w.id === 'five-hour'
             ? FIVE_HOURS_MS
@@ -247,7 +365,6 @@ export function extractLedgerRow(
               remainingPercent: 0,
               resetAtMs: weeklyMetric.resetAtMs,
               resetLabel: weeklyMetric.resetLabel,
-              muted: true,
               blockedByWeekly: true,
             });
           } else {
@@ -309,7 +426,6 @@ export function extractLedgerRow(
               remainingPercent: 0,
               resetAtMs: weeklyMetric.resetAtMs,
               resetLabel: weeklyMetric.resetLabel,
-              muted: true,
               blockedByWeekly: true,
             });
           } else {
@@ -479,11 +595,9 @@ export function extractLedgerRow(
   }
 }
 
-export function resolveLedgerPlanSubtitle(
+export function resolveLedgerPlan(
   entry: QuotaFileEntry,
   quota: QuotaCardState | undefined,
-  nowMs: number,
-  locale: string | undefined,
   t: TFunction
 ): string | null {
   if (!quota || quota.status === 'idle') return null;
@@ -496,47 +610,19 @@ export function resolveLedgerPlanSubtitle(
   }
 
   if (entry.type === 'codex') {
-    const state = quota as CodexQuotaState;
-    const parts: string[] = [];
-    const normalized = normalizePlanType(state.planType);
-    if (normalized) {
-      if (normalized === BUSINESS_PREMIUM_CODEX_PLAN_TYPE) {
-        parts.push(t('codex_quota.plan_business_premium'));
-      } else if (PRO_MAX_CODEX_PLAN_TYPES.has(normalized)) {
-        parts.push(t('codex_quota.plan_promax'));
-      } else if (normalized === PRO_CODEX_PLAN_TYPE) {
-        parts.push(t('codex_quota.plan_pro'));
-      } else if (PRO_LITE_CODEX_PLAN_TYPES.has(normalized)) {
-        parts.push(t('codex_quota.plan_prolite'));
-      } else if (normalized === 'plus') {
-        parts.push(t('codex_quota.plan_plus'));
-      } else if (normalized === 'team') {
-        parts.push(t('codex_quota.plan_team'));
-      } else if (normalized === 'free') {
-        parts.push(t('codex_quota.plan_free'));
-      } else {
-        parts.push(state.planType || normalized);
-      }
+    const { planType } = quota as CodexQuotaState;
+    const normalized = normalizePlanType(planType);
+    if (!normalized) return null;
+    if (normalized === BUSINESS_PREMIUM_CODEX_PLAN_TYPE) {
+      return t('codex_quota.plan_business_premium');
     }
-
-    const until = state.subscriptionActiveUntil;
-    if (until) {
-      const subMs = resolveResetMs([until]);
-      const display = buildResetDisplay(
-        subMs === null ? formatDateTimeValue(until) : null,
-        subMs,
-        nowMs,
-        locale
-      );
-      if (display) {
-        const renewPart = display.relative
-          ? `${t('quota_management.ledger_renews', { date: display.absolute })} · ${display.relative}`
-          : t('quota_management.ledger_renews', { date: display.absolute });
-        parts.push(renewPart);
-      }
-    }
-
-    return parts.length > 0 ? parts.join(' · ') : null;
+    if (PRO_MAX_CODEX_PLAN_TYPES.has(normalized)) return t('codex_quota.plan_promax');
+    if (normalized === PRO_CODEX_PLAN_TYPE) return t('codex_quota.plan_pro');
+    if (PRO_LITE_CODEX_PLAN_TYPES.has(normalized)) return t('codex_quota.plan_prolite');
+    if (normalized === 'plus') return t('codex_quota.plan_plus');
+    if (normalized === 'team') return t('codex_quota.plan_team');
+    if (normalized === 'free') return t('codex_quota.plan_free');
+    return planType || normalized;
   }
 
   if (entry.type === 'antigravity') {
@@ -550,6 +636,22 @@ export function resolveLedgerPlanSubtitle(
   }
 
   return null;
+}
+
+export function resolveLedgerRenewal(
+  entry: QuotaFileEntry,
+  quota: QuotaCardState | undefined,
+  t: TFunction
+): string | null {
+  if (entry.type !== 'codex' || !quota || quota.status === 'idle') return null;
+  const until = (quota as CodexQuotaState).subscriptionActiveUntil;
+  if (!until) return null;
+  const untilMs = resolveResetMs([until]);
+  const date =
+    untilMs === null
+      ? formatDateTimeValue(until)
+      : new Date(untilMs).toLocaleDateString(undefined, { month: '2-digit', day: '2-digit' });
+  return t('quota_management.ledger_renews', { date });
 }
 
 const defaultMetricLabel = (type: QuotaProviderType, t: TFunction): string => {
@@ -604,7 +706,7 @@ export function buildProviderLedgerSummaries(
   getQuota: (entry: QuotaFileEntry) => QuotaCardState | undefined,
   nowMs: number,
   t: TFunction,
-  capacityByName: ReadonlyMap<string, LedgerSeatCapacity> = new Map()
+  seatsByName: ReadonlyMap<string, LedgerSeat> = new Map()
 ): LedgerProviderSummary[] {
   const byType = new Map<QuotaProviderType, QuotaFileEntry[]>();
   for (const entry of entries) {
@@ -622,17 +724,17 @@ export function buildProviderLedgerSummaries(
     const enabledEntries = allEntries.filter((entry) => !entry.file.disabled);
     const groupEntries = enabledEntries.length > 0 ? enabledEntries : allEntries;
     // Measured weights and published plan ratios are different scales; never mix them in one pool.
-    const measured = groupEntries.every((entry) => capacityByName.has(entry.file.name));
+    const seats = groupEntries.map((entry) => seatsByName.get(entry.file.name));
+    const measured = seats.every((seat) => Boolean(seat?.capacity));
 
     let loadedCount = 0;
     let primarySum = 0;
     let primarySamples = 0;
-    let totalWeight = 0;
+    let primaryWeight = 0;
     let metricLabel = '';
     let soonestResetAtMs: number | null = null;
-    let secondaryWeightedSum = 0;
-    let secondaryWeightTotal = 0;
-    let secondaryLabel = '';
+    let soonestResetLabel: string | null = null;
+    let expiring: LedgerProviderSummary['expiring'] = null;
     const remainingValue = { usd: 0, tokens: 0 };
 
     const segments: LedgerSegment[] = [];
@@ -642,13 +744,25 @@ export function buildProviderLedgerSummaries(
       const row = extractLedgerRow(entry, quota, t);
       const primaryWindow = row.windows[0];
       const isLoaded = quota?.status === 'success' && row.windows.length > 0;
-      const capacity = measured ? capacityByName.get(entry.file.name) : undefined;
-      const weight = capacity?.weight ?? resolveLedgerCapacityWeight(entry, quota);
-      totalWeight += weight;
-      if (capacity && typeof primaryWindow?.remainingPercent === 'number') {
-        const share = (primaryWindow.remainingPercent / 100) * capacity.usageMultiplier;
-        remainingValue.usd += capacity.usd * share;
-        remainingValue.tokens += capacity.tokens * share;
+      const seat = seatsByName.get(entry.file.name);
+      const weight =
+        (measured && seat?.capacity?.weight) || resolveLedgerCapacityWeight(entry, quota);
+      const label = entry.file.note?.trim() || entry.file.email?.trim() || entry.file.name;
+      const outlook = primaryWindow ? forecastLedgerWindow(primaryWindow, nowMs) : null;
+      const value = resolveSeatValue(seat, primaryWindow?.remainingPercent);
+      if (value) {
+        remainingValue.usd += value.usd;
+        remainingValue.tokens += value.tokens;
+      }
+      if (
+        primaryWindow?.resetAtMs &&
+        outlook?.kind === 'lasts' &&
+        isLedgerWindowExpiring(primaryWindow, outlook, nowMs)
+      ) {
+        const unused = resolveSeatValue(seat, outlook.unusedPercent);
+        if (unused && unused.usd > (expiring?.value.usd ?? 0)) {
+          expiring = { label, value: unused, atMs: primaryWindow.resetAtMs };
+        }
       }
 
       if (isLoaded) loadedCount += 1;
@@ -660,6 +774,7 @@ export function buildProviderLedgerSummaries(
         if (primaryWindow.remainingPercent !== null) {
           primarySum += primaryWindow.remainingPercent * weight;
           primarySamples += 1;
+          primaryWeight += weight;
         }
         if (
           primaryWindow.resetAtMs !== null &&
@@ -667,54 +782,50 @@ export function buildProviderLedgerSummaries(
           (soonestResetAtMs === null || primaryWindow.resetAtMs < soonestResetAtMs)
         ) {
           soonestResetAtMs = primaryWindow.resetAtMs;
-        }
-      }
-
-      if (type === 'claude') {
-        const fableWindow = row.windows.find((w) => w.id === 'seven-day-fable' && w !== primaryWindow);
-        if (fableWindow && fableWindow.remainingPercent !== null) {
-          secondaryWeightedSum += fableWindow.remainingPercent * weight;
-          secondaryWeightTotal += weight;
-          if (!secondaryLabel) secondaryLabel = fableWindow.label;
+          soonestResetLabel = label;
         }
       }
 
       segments.push({
         key: `${entry.type}:${getQuotaCacheKey(entry.file)}`,
         remainingPercent: primaryWindow?.remainingPercent ?? null,
-        label: entry.file.note?.trim() || entry.file.email?.trim() || entry.file.name,
+        label,
         weight,
+        tone: resolveLedgerTone(primaryWindow?.remainingPercent ?? null, outlook),
       });
     }
 
-    const maxPercent = Math.round(totalWeight * 100);
-    const totalRemainingPercent = primarySamples > 0 ? Math.round(primarySum) : null;
-    const weightedRemainingPercent =
-      totalRemainingPercent !== null && maxPercent > 0
-        ? Math.min(100, Math.max(0, Math.round((totalRemainingPercent / maxPercent) * 100)))
-        : null;
-    const hasWeightedTiers = segments.some((seg) => seg.weight !== 1);
+    const poolValue = measured && primarySamples === groupEntries.length ? remainingValue : null;
+    const last7d = sumUsage(seats, (usage) => usage.last7d);
+    const dailyAverage = last7d && { usd: last7d.usd / 7, tokens: last7d.tokens / 7 };
+    const runwayDays = poolValue && dailyAverage?.usd ? poolValue.usd / dailyAverage.usd : null;
+    const runsOutAtMs = runwayDays === null ? null : nowMs + runwayDays * 24 * 60 * 60 * 1000;
+    const promoted = seats.find((seat) => (seat?.usageMultiplier ?? 1) > 1);
 
     summaries.push({
       type,
       credentialCount: groupEntries.length,
       loadedCount,
       metricLabel: metricLabel || defaultMetricLabel(type, t),
-      totalRemainingPercent,
-      maxPercent,
-      weightedRemainingPercent,
-      hasWeightedTiers,
+      remainingPercent: primarySamples > 0 ? clampPercent(primarySum / primaryWeight) : null,
       segments,
-      remainingValue: measured && primarySamples === groupEntries.length ? remainingValue : null,
+      remainingValue: poolValue,
+      last24h: sumUsage(seats, (usage) => usage.last24h),
+      dailyAverage,
+      runwayDays,
+      runsOutAtMs:
+        runsOutAtMs !== null && soonestResetAtMs !== null && runsOutAtMs < soonestResetAtMs
+          ? runsOutAtMs
+          : null,
+      promotion: promoted
+        ? {
+            factor: promoted.usageMultiplier ?? 1,
+            endsAtMs: promoted.usageMultiplierEndsAtMs ?? null,
+          }
+        : null,
       soonestResetAtMs,
-      secondarySummary:
-        secondaryWeightTotal > 0
-          ? {
-              label: secondaryLabel || t('claude_quota.seven_day_fable'),
-              totalRemainingPercent: Math.round(secondaryWeightedSum / secondaryWeightTotal),
-              maxPercent: 100,
-            }
-          : undefined,
+      soonestResetLabel,
+      expiring,
     });
   }
 

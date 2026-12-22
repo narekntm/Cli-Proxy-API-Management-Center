@@ -1,7 +1,11 @@
 import type {
+  ActivityCell,
+  AnalyticsRange,
   AnalyticsSeriesPoint,
   AnalyticsViewMode,
+  BreakdownRow,
   CostByTypeSummary,
+  ErrorCount,
 } from '@/services/api/analytics';
 
 export const PROVIDER_COLORS: Record<string, string> = {
@@ -147,10 +151,104 @@ export function formatRelativeTime(tsMs: number, nowMs: number): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
+/** Change against an earlier value; null when there is nothing to compare with. */
+export function computeChange(current: number, previous: number | undefined): number | null {
+  return previous && previous > 0 ? (current - previous) / previous : null;
+}
+
+/** "+12%", "−40%", or a multiple such as "14×" once a percentage stops being readable. */
+export function formatChange(change: number): string {
+  const percent = Math.round(Math.abs(change) * 100);
+  if (percent === 0) return '±0%';
+  if (percent >= 1000) return `${Math.round(change + 1)}×`;
+  return `${change > 0 ? '+' : '−'}${percent}%`;
+}
+
+const DAY_MS = 86_400_000;
+const RANGE_DAYS: Record<Exclude<AnalyticsRange, 'all'>, number> = {
+  '24h': 1,
+  '7d': 7,
+  '30d': 30,
+  '90d': 90,
+};
+
+/** Days the selection really covers: recording may have begun after the range does. */
+export function getCoveredDays(
+  range: AnalyticsRange,
+  firstEventMs: number | null,
+  nowMs: number
+): number {
+  const recorded = firstEventMs === null ? 1 : Math.max(1, (nowMs - firstEventMs) / DAY_MS);
+  return range === 'all' ? recorded : Math.min(RANGE_DAYS[range], recorded);
+}
+
+export type ErrorKind = 'server' | 'rate_limited' | 'cancelled' | 'timeout' | 'auth' | 'unknown';
+
+const errorKindOf = (statusCode: number): ErrorKind => {
+  if (statusCode === 429) return 'rate_limited';
+  if (statusCode === 499) return 'cancelled';
+  if (statusCode === 408 || statusCode === 504) return 'timeout';
+  if (statusCode === 401 || statusCode === 403) return 'auth';
+  return statusCode >= 500 ? 'server' : 'unknown';
+};
+
+/** Failures grouped by what they mean to the reader, most frequent first. */
+export function groupErrors(
+  errors: readonly ErrorCount[]
+): Array<{ kind: ErrorKind; count: number }> {
+  const counts = new Map<ErrorKind, number>();
+  for (const { statusCode, count } of errors) {
+    const kind = errorKindOf(statusCode);
+    counts.set(kind, (counts.get(kind) ?? 0) + count);
+  }
+  return [...counts].map(([kind, count]) => ({ kind, count })).sort((a, b) => b.count - a.count);
+}
+
+export interface HeatmapCell {
+  weekday: number;
+  hour: number;
+  value: number;
+  /** 0 for no usage, then 1–5 by share of the busiest hour. */
+  level: number;
+}
+
+export const HEATMAP_LEVELS = 5;
+
+/** Seven rows from Monday to Sunday, 24 hours each. */
+export function buildHeatmap(
+  activity: readonly ActivityCell[],
+  mode: AnalyticsViewMode
+): { rows: HeatmapCell[][]; peak: HeatmapCell | null } {
+  const valueOf = (cell: ActivityCell): number => {
+    switch (mode) {
+      case 'cost':
+        return cell.cost;
+      case 'tokens':
+        return cell.tokens;
+      case 'cache':
+        return cell.cacheSavings;
+      case 'health':
+        return cell.requests;
+    }
+  };
+  const values = new Map(activity.map((cell) => [cell.weekday * 24 + cell.hour, valueOf(cell)]));
+  const max = Math.max(0, ...values.values());
+  let peak: HeatmapCell | null = null;
+  const rows = [1, 2, 3, 4, 5, 6, 0].map((weekday) =>
+    Array.from({ length: 24 }, (_, hour): HeatmapCell => {
+      const value = values.get(weekday * 24 + hour) ?? 0;
+      const level = value > 0 ? Math.max(1, Math.ceil((value / max) * HEATMAP_LEVELS)) : 0;
+      const cell = { weekday, hour, value, level };
+      if (value > (peak?.value ?? 0)) peak = cell;
+      return cell;
+    })
+  );
+  return { rows, peak };
+}
+
 export interface CostTypeSegment {
   key: keyof CostByTypeSummary;
   labelKey: string;
-  color: string;
   amount: number;
   share: number;
 }
@@ -163,12 +261,12 @@ export function buildCostTypeSegments(costByType: CostByTypeSummary): CostTypeSe
     Math.max(0, costByType.output) +
     Math.max(0, costByType.reasoning);
 
-  const defs: Array<{ key: keyof CostByTypeSummary; labelKey: string; color: string }> = [
-    { key: 'input', labelKey: 'analytics.type_input', color: '#3b82f6' },
-    { key: 'cacheRead', labelKey: 'analytics.type_cache_read', color: '#10b981' },
-    { key: 'cacheWrite', labelKey: 'analytics.type_cache_write', color: '#f59e0b' },
-    { key: 'output', labelKey: 'analytics.type_output', color: '#8b5cf6' },
-    { key: 'reasoning', labelKey: 'analytics.type_reasoning', color: '#ec4899' },
+  const defs: Array<{ key: keyof CostByTypeSummary; labelKey: string }> = [
+    { key: 'input', labelKey: 'analytics.type_input' },
+    { key: 'cacheRead', labelKey: 'analytics.type_cache_read' },
+    { key: 'cacheWrite', labelKey: 'analytics.type_cache_write' },
+    { key: 'output', labelKey: 'analytics.type_output' },
+    { key: 'reasoning', labelKey: 'analytics.type_reasoning' },
   ];
 
   return defs.map((def) => {
@@ -181,6 +279,13 @@ export function buildCostTypeSegments(costByType: CostByTypeSummary): CostTypeSe
   });
 }
 
+/** A value of the selected metric, in that metric's own unit. */
+export function formatMetricValue(value: number, mode: AnalyticsViewMode): string {
+  if (mode === 'cost' || mode === 'cache') return formatUsd(value);
+  if (mode === 'tokens') return formatTokensCompact(value);
+  return value.toLocaleString('en-US');
+}
+
 export function getSeriesPointValue(point: AnalyticsSeriesPoint, mode: AnalyticsViewMode): number {
   switch (mode) {
     case 'cost':
@@ -191,6 +296,19 @@ export function getSeriesPointValue(point: AnalyticsSeriesPoint, mode: Analytics
       return point.cacheSavings;
     case 'health':
       return point.requests;
+  }
+}
+
+export function getBreakdownValue(row: BreakdownRow, mode: AnalyticsViewMode): number {
+  switch (mode) {
+    case 'cost':
+      return row.costTotal;
+    case 'tokens':
+      return row.totalTokens;
+    case 'cache':
+      return row.costCacheSavings;
+    case 'health':
+      return row.requests;
   }
 }
 
@@ -207,7 +325,7 @@ export function getProviderSeriesValue(
     case 'tokens':
       return prov.tokens;
     case 'cache':
-      return prov.cacheRead;
+      return prov.cacheSavings;
     case 'health':
       return prov.requests;
   }
@@ -354,9 +472,9 @@ export function computeChartGeometry(
   const plotH = Math.max(10, height - padTop - padBottom);
   const baselineY = padTop + plotH;
 
-  // In Cost/Tokens/Health with >1 provider, plot separate per-provider curves (matching T3 Code)
-  // so providers never visually collide with a duplicate blue "Total" line.
-  const multiProviderMode = mode !== 'cache' && providers.length > 1;
+  // With >1 provider, plot separate per-provider curves (matching T3 Code) so providers never
+  // visually collide with a duplicate blue "Total" line.
+  const multiProviderMode = providers.length > 1;
 
   let rawMax = 0;
   if (multiProviderMode) {

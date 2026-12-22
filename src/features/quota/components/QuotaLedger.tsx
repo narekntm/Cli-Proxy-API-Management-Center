@@ -1,173 +1,232 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { IconRefreshCw } from '@/components/ui/icons';
+import { formatTokensCompact, formatUsd, formatUsdCompact } from '@/features/analytics/analyticsModel';
+import { formatInstantShort } from '@/utils/quota';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { getQuotaCacheKey } from '@/utils/quota/identity';
+import type { ClaudeQuotaState } from '@/types';
 import { getTypeLabel } from '@/features/authFiles/constants';
 import { deriveAuthFileIdentity } from '@/features/authFiles/identity';
-import { QUOTA_TAB_ORDER, type QuotaSortMode } from '../constants';
+import { QUOTA_TAB_ORDER } from '../constants';
 import { isQuotaRefreshDisabled, type QuotaFileEntry } from '../logic';
-import { evaluateSmartQuota } from '../smartSort';
 import { QUOTA_ADAPTERS, type QuotaCardState } from '../providers';
 import type { QuotaProviderType } from '../providers/types';
 import { useClaudeResetGrants } from '../providers/claude/ClaudeResetGrants';
 import { ClaudeResetGrantDialog } from '../providers/claude/ClaudeResetGrantDialog';
 import { QuotaErrorMessage } from './QuotaErrorMessage';
-import { QUOTA_PROGRESS_HIGH_THRESHOLD, QUOTA_PROGRESS_MEDIUM_THRESHOLD } from './QuotaMeter';
 import {
   computeLedgerPacePercent,
   extractLedgerRow,
+  forecastLedgerWindow,
   formatLedgerResetDisplay,
+  isLedgerWindowExpiring,
   maskEmailText,
-  resolveLedgerPlanSubtitle,
+  resolveLedgerPlan,
+  resolveLedgerRenewal,
+  resolveLedgerTone,
+  resolveSeatStatus,
+  resolveSeatValue,
+  type LedgerSeat,
+  type LedgerSeatStatus,
   type LedgerWindowMetric,
 } from '../ledgerModel';
+import { LEDGER_TONE_COLOR } from './ledgerTone';
 import styles from './QuotaLedger.module.scss';
 
 export type QuotaLedgerProps = {
   entries: readonly QuotaFileEntry[];
   getQuota: (entry: QuotaFileEntry) => QuotaCardState | undefined;
+  /** Collector data by credential name; empty while the collector is offline. */
+  seats: ReadonlyMap<string, LedgerSeat>;
   nowMs: number;
   canRefresh: boolean;
   resettingQuotaName: string | null;
   showEmails: boolean;
-  showSecondaryClaude: boolean;
-  sortMode?: QuotaSortMode;
   onRefresh: (entry: QuotaFileEntry) => void;
   onReset: (entry: QuotaFileEntry) => void;
 };
 
-const barToneClass = (percent: number | null): string => {
-  if (percent === null || percent <= 0) return styles.barEmpty;
-  if (percent >= QUOTA_PROGRESS_HIGH_THRESHOLD) return styles.barHigh;
-  if (percent >= QUOTA_PROGRESS_MEDIUM_THRESHOLD) return styles.barMedium;
-  return styles.barLow;
+/** Shown beside the main limits as one line, not as another full meter. */
+const isSideLimit = (metric: LedgerWindowMetric) => metric.id === 'seven-day-fable';
+
+const STATUS_CLASS: Record<LedgerSeatStatus, string> = {
+  in_use: styles.statusActive,
+  standby: styles.statusQuiet,
+  backup: styles.statusQuiet,
+  low_5h: styles.statusWarn,
+  resting: styles.statusWarn,
+  used_up: styles.statusQuiet,
+  disabled: styles.statusQuiet,
 };
 
 type QuotaLedgerRowProps = {
   entry: QuotaFileEntry;
   quota?: QuotaCardState;
+  seat?: LedgerSeat;
   nowMs: number;
   canRefresh: boolean;
   resetting: boolean;
   showEmails: boolean;
-  showSecondaryClaude: boolean;
-  sortMode?: QuotaSortMode;
   onRefresh: () => void;
   onReset: () => void;
 };
 
-function QuotaLedgerMetricCell(props: {
-  metric: LedgerWindowMetric;
-  nowMs: number;
-  locale: string | undefined;
-  dimmed: boolean;
-}) {
-  const { metric, nowMs, locale, dimmed } = props;
-  const { t } = useTranslation();
-  const resetDisplay = formatLedgerResetDisplay(metric.resetLabel, metric.resetAtMs, nowMs, locale);
-  const pacePercent = computeLedgerPacePercent(metric, nowMs);
+function LimitCell(props: { metric: LedgerWindowMetric; nowMs: number }) {
+  const { metric, nowMs } = props;
+  const { t, i18n } = useTranslation();
+  const { remainingPercent } = metric;
+  const reset = formatLedgerResetDisplay(
+    metric.resetLabel,
+    metric.resetAtMs,
+    nowMs,
+    i18n.resolvedLanguage
+  );
+  const timeLeftPercent = computeLedgerPacePercent(metric, nowMs);
+  const tone = resolveLedgerTone(remainingPercent, forecastLedgerWindow(metric, nowMs));
 
   return (
-    <div className={`${styles.metricCell} ${dimmed ? styles.metricCellDimmed : ''}`}>
-      <div className={styles.metricTop}>
-        <span className={styles.metricLabel} title={metric.label}>
-          {metric.label}
-        </span>
-        <span className={styles.metricPercent}>
-          {metric.remainingPercent === null ? (
-            '--'
-          ) : (
-            <>
-              {metric.remainingPercent}%
-              <span className={styles.metricUnit}>
-                {' '}
-                {t('quota_management.ledger_left_suffix')}
-              </span>
-            </>
-          )}
-        </span>
+    <div className={`${styles.cell} ${metric.blockedByWeekly ? styles.cellDimmed : ''}`}>
+      <div className={styles.cellLabel}>{metric.label}</div>
+      <div className={styles.cellValue}>
+        {remainingPercent === null ? (
+          '--'
+        ) : (
+          <>
+            {remainingPercent}% <small>{t('quota_management.ledger_left_suffix')}</small>
+          </>
+        )}
       </div>
       <div className={styles.barTrack} aria-hidden="true">
         <span
-          className={`${styles.barFill} ${barToneClass(metric.remainingPercent)}`}
-          style={{
-            width:
-              metric.remainingPercent === null
-                ? '0%'
-                : `${Math.max(0, Math.min(100, metric.remainingPercent))}%`,
-          }}
+          className={styles.barFill}
+          style={{ width: `${remainingPercent ?? 0}%`, backgroundColor: LEDGER_TONE_COLOR[tone] }}
         />
-        {pacePercent !== null && (
+        {timeLeftPercent !== null && (
           <span
-            className={styles.paceTick}
-            style={{ left: `${pacePercent}%` }}
-            title={`Time left in window: ${pacePercent}%`}
+            className={styles.timeMark}
+            style={{ left: `${timeLeftPercent}%` }}
+            title={t('quota_management.time_left', { percent: timeLeftPercent })}
           />
         )}
       </div>
-      <div className={styles.metricReset}>
-        {resetDisplay ? (
-          <>
-            {resetDisplay.relative && (
-              <span className={styles.resetRelative}>{resetDisplay.relative}</span>
-            )}
-            {resetDisplay.relative && (
-              <span className={styles.resetDot} aria-hidden="true">
-                ·
-              </span>
-            )}
-            <span className={styles.resetAbsolute}>{resetDisplay.absolute}</span>
-          </>
-        ) : (
-          <span className={styles.resetAbsolute}>
-            {t('quota_management.ledger_no_reset_pending')}
+      <div className={styles.cellNote}>
+        {reset ? (
+          <span title={reset.absolute}>
+            {t('quota_management.resets', { time: reset.relative ?? reset.absolute })}
+            {reset.relative && <> · {reset.absolute}</>}
           </span>
+        ) : (
+          t('quota_management.ledger_no_reset_pending')
         )}
       </div>
     </div>
   );
 }
 
+function UsageCell(props: { usage: NonNullable<LedgerSeat['usage']> }) {
+  const { usage } = props;
+  const { t } = useTranslation();
+  const max = Math.max(...usage.days.map((day) => day.usd));
+
+  return (
+    <div className={styles.cell}>
+      <div className={styles.cellLabel}>{t('quota_management.used_last_24h')}</div>
+      <div className={styles.cellValue}>
+        {formatUsdCompact(usage.last24h.usd)}{' '}
+        <small>
+          {t('quota_management.token_amount', {
+            tokens: formatTokensCompact(usage.last24h.tokens),
+          })}
+        </small>
+      </div>
+      <div
+        className={styles.days}
+        role="img"
+        aria-label={t('quota_management.days_chart', { days: usage.days.length })}
+      >
+        {usage.days.map((day) => (
+          <span
+            key={day.day}
+            title={`${day.day} · ${formatUsd(day.usd)} · ${t('quota_management.token_amount', {
+              tokens: formatTokensCompact(day.tokens),
+            })}`}
+          >
+            <i style={{ height: max > 0 ? `${(day.usd / max) * 100}%` : 0 }} />
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** One sentence that says what the numbers in the row mean for this account. */
+function OutlookLine(props: { metric: LedgerWindowMetric; seat?: LedgerSeat; nowMs: number }) {
+  const { metric, seat, nowMs } = props;
+  const { t } = useTranslation();
+  const outlook = forecastLedgerWindow(metric, nowMs);
+  if (!outlook) return null;
+
+  switch (outlook.kind) {
+    case 'empty':
+      return <span>{t('quota_management.outlook_empty')}</span>;
+    case 'early':
+      return <span>{t('quota_management.outlook_early')}</span>;
+    case 'runs_out':
+      return (
+        <span className={styles.outlookWarn}>
+          {t('quota_management.outlook_runs_out', { time: formatInstantShort(outlook.atMs) })}
+        </span>
+      );
+    case 'lasts': {
+      const unused = resolveSeatValue(seat, outlook.unusedPercent);
+      const amount = unused
+        ? `${outlook.unusedPercent}% (≈ ${formatUsdCompact(unused.usd)})`
+        : `${outlook.unusedPercent}%`;
+      return isLedgerWindowExpiring(metric, outlook, nowMs) ? (
+        <span className={styles.outlookWarn}>
+          {t('quota_management.outlook_expiring', { amount })}
+        </span>
+      ) : (
+        <span>{t('quota_management.outlook_lasts', { amount })}</span>
+      );
+    }
+  }
+}
+
 function QuotaLedgerRow(props: QuotaLedgerRowProps) {
-  const {
-    entry,
-    quota,
-    nowMs,
-    canRefresh,
-    resetting,
-    showEmails,
-    showSecondaryClaude,
-    sortMode,
-    onRefresh,
-    onReset,
-  } = props;
-  const { t, i18n } = useTranslation();
-  const locale = i18n.resolvedLanguage;
+  const { entry, quota, seat, nowMs, canRefresh, resetting, showEmails, onRefresh, onReset } =
+    props;
+  const { t } = useTranslation();
   const adapter = QUOTA_ADAPTERS[entry.type];
   const file = entry.file;
   const status = quota?.status ?? 'idle';
   const loading = status === 'loading';
 
   const identity = deriveAuthFileIdentity(file);
-  const rawTitle = identity.primary || file.name;
-  const displayTitle = showEmails ? rawTitle : maskEmailText(rawTitle);
-
-  const planSubtitle = resolveLedgerPlanSubtitle(entry, quota, nowMs, locale, t);
-  const secondaryEmail =
-    identity.kind === 'note' && identity.secondary
-      ? showEmails
-        ? identity.secondary
-        : maskEmailText(identity.secondary)
-      : null;
-  const subtitleParts = [planSubtitle, secondaryEmail].filter(Boolean);
-  const subtitle = subtitleParts.join(' · ');
+  const mask = (value: string) => (showEmails ? value : maskEmailText(value));
+  const displayTitle = mask(identity.primary || file.name);
+  const plan = resolveLedgerPlan(entry, quota, t);
+  const subtitle = [
+    identity.kind === 'note' && identity.secondary ? mask(identity.secondary) : null,
+    resolveLedgerRenewal(entry, quota, t),
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   const rowModel = useMemo(() => extractLedgerRow(entry, quota, t), [entry, quota, t]);
-  const smartSignal = useMemo(
-    () => (sortMode === 'smart' ? evaluateSmartQuota(entry, quota, nowMs) : null),
-    [entry, nowMs, quota, sortMode]
-  );
+  const [mainLimit] = rowModel.windows;
+  const limits = rowModel.windows.filter((metric) => metric === mainLimit || !isSideLimit(metric));
+  const sideLimits = rowModel.windows.filter((metric) => !limits.includes(metric));
+  // Claude Ultra has a weekly limit and no 5-hour one; say so instead of leaving a gap.
+  const lacksFiveHour =
+    entry.type === 'claude' &&
+    (quota as ClaudeQuotaState | undefined)?.planType === 'plan_max20' &&
+    !limits.some((metric) => metric.id === 'five-hour');
+
+  const valueLeft = resolveSeatValue(seat, mainLimit?.remainingPercent);
+  const seatStatus = resolveSeatStatus(seat, Boolean(file.disabled));
+  const share = seat?.managed ? Math.round(seat.effectiveSharePercent) : 0;
 
   const claudeReset = useClaudeResetGrants(
     file,
@@ -187,47 +246,58 @@ function QuotaLedgerRow(props: QuotaLedgerRowProps) {
   const showClaudeResetButton =
     entry.type === 'claude' && status === 'success' && (claudeReset.count ?? 0) > 0;
 
-  const manualResetDisplay =
-    rowModel.manualResets?.nextResetAtMs != null
-      ? formatLedgerResetDisplay(
-          rowModel.manualResets.nextResetLabel,
-          rowModel.manualResets.nextResetAtMs,
-          nowMs,
-          locale
-        )
-      : null;
+  const { manualResets } = rowModel;
+  const notes = [
+    ...sideLimits.map((metric) =>
+      t('quota_management.side_limit', {
+        label: metric.label,
+        percent: metric.remainingPercent === null ? '--' : `${metric.remainingPercent}%`,
+      })
+    ),
+    ...(manualResets?.availableCount
+      ? [
+          [
+            `${t('quota_management.ledger_manual_resets')}: ${manualResets.availableCount}`,
+            manualResets.nextResetLabel &&
+              `${t('quota_management.windows_credit_expires')} ${manualResets.nextResetLabel}`,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        ]
+      : []),
+  ];
 
   return (
     <div className={`${styles.row} ${file.disabled ? styles.rowDisabled : ''}`}>
-      <div className={styles.identityCol}>
-        <div className={styles.accountTitleRow}>
-          <div className={styles.accountTitle} title={displayTitle}>
+      <div className={styles.identity}>
+        <div className={styles.titleRow}>
+          <span className={styles.title} title={displayTitle}>
             {displayTitle}
-          </div>
-          {smartSignal?.expiringSoon && (
-            <span className={styles.smartBadgeUrgent}>
-              {t('quota_management.smart_use_soon')}
-            </span>
-          )}
-          {smartSignal?.weeklyExhausted && (
-            <span className={styles.smartBadgeExhausted}>
-              {t('quota_management.smart_weekly_done')}
-            </span>
-          )}
+          </span>
+          {plan && <span className={styles.plan}>{plan}</span>}
         </div>
         {subtitle && (
-          <div className={styles.accountSubtitle} title={subtitle}>
+          <div className={styles.subtitle} title={subtitle}>
             {subtitle}
           </div>
         )}
+        {seatStatus && (
+          <span
+            className={`${styles.status} ${STATUS_CLASS[seatStatus]}`}
+            title={t(`quota_management.status_${seatStatus}_hint`)}
+          >
+            {t(`quota_management.status_${seatStatus}`)}
+            {seatStatus === 'in_use' && share > 0 && share < 100 ? ` · ${share}%` : ''}
+          </span>
+        )}
       </div>
 
-      <div className={styles.metricsCol}>
+      <div className={styles.body}>
         {status === 'loading' && rowModel.windows.length === 0 ? (
-          <div className={styles.loadingRow} aria-busy="true">
-            <Skeleton height={34} rounded={6} />
-            <Skeleton height={34} rounded={6} />
-            <Skeleton height={34} rounded={6} />
+          <div className={styles.cells} aria-busy="true">
+            <Skeleton height={58} rounded={6} />
+            <Skeleton height={58} rounded={6} />
+            <Skeleton height={58} rounded={6} />
           </div>
         ) : status === 'error' && quota && rowModel.windows.length === 0 ? (
           <div className={styles.errorCell} role="alert">
@@ -236,62 +306,48 @@ function QuotaLedgerRow(props: QuotaLedgerRowProps) {
         ) : status === 'idle' ? (
           <div className={styles.idleCell}>{t(`${adapter.i18nPrefix}.idle`)}</div>
         ) : (
-          <div className={styles.metricsWrap}>
-            <div className={styles.metricsGrid}>
-              {rowModel.windows.map((metric) => (
-                <QuotaLedgerMetricCell
-                  key={metric.id}
-                  metric={metric}
-                  nowMs={nowMs}
-                  locale={locale}
-                  dimmed={Boolean(metric.blockedByWeekly || (metric.muted && !showSecondaryClaude))}
-                />
-              ))}
-              {rowModel.manualResets && (
-                <div className={styles.manualResetsCell}>
-                  <div className={styles.metricLabel}>
-                    {t('quota_management.ledger_manual_resets')}
-                  </div>
-                  <div className={styles.manualResetsCount}>
-                    <strong>{rowModel.manualResets.availableCount}</strong>{' '}
-                    <span>{t('quota_management.ledger_available')}</span>
-                  </div>
-                  <div className={styles.metricReset}>
-                    {manualResetDisplay ? (
-                      <>
-                        <span className={styles.resetAbsolute}>
-                          {t('codex_quota.reset_credit_number', { index: 1 })}
-                        </span>
-                        <span className={styles.resetDot} aria-hidden="true">
-                          ·
-                        </span>
-                        {manualResetDisplay.relative && (
-                          <span className={styles.resetRelative}>{manualResetDisplay.relative}</span>
-                        )}
-                        {manualResetDisplay.relative && (
-                          <span className={styles.resetDot} aria-hidden="true">
-                            ·
-                          </span>
-                        )}
-                        <span className={styles.resetAbsolute}>{manualResetDisplay.absolute}</span>
-                      </>
-                    ) : (
-                      <span className={styles.resetAbsolute}>—</span>
-                    )}
+          <>
+            <div className={styles.cells}>
+              {valueLeft && (
+                <div className={styles.cell}>
+                  <div className={styles.cellLabel}>{t('quota_management.left_this_week')}</div>
+                  <div className={styles.cellHero}>≈ {formatUsdCompact(valueLeft.usd)}</div>
+                  <div className={styles.cellNote}>
+                    {t('quota_management.token_amount', {
+                      tokens: formatTokensCompact(valueLeft.tokens),
+                    })}
                   </div>
                 </div>
               )}
+              {limits.map((metric) => (
+                <LimitCell key={metric.id} metric={metric} nowMs={nowMs} />
+              ))}
+              {lacksFiveHour && (
+                <div className={styles.cell}>
+                  <div className={styles.cellLabel}>{t('claude_quota.five_hour')}</div>
+                  <div className={styles.cellNone}>{t('quota_management.no_limit')}</div>
+                </div>
+              )}
+              {seat?.usage && <UsageCell usage={seat.usage} />}
+            </div>
+            <div className={styles.footer}>
+              {mainLimit && <OutlookLine metric={mainLimit} seat={seat} nowMs={nowMs} />}
+              {notes.map((note) => (
+                <span key={note} className={styles.note}>
+                  {note}
+                </span>
+              ))}
             </div>
             {status === 'error' && quota ? (
               <div className={styles.cachedErrorNote} role="status">
                 <QuotaErrorMessage quota={quota} i18nPrefix={adapter.i18nPrefix} />
               </div>
             ) : null}
-          </div>
+          </>
         )}
       </div>
 
-      <div className={styles.actionsCol}>
+      <div className={styles.actions}>
         {showClaudeResetButton && (
           <button
             type="button"
@@ -319,7 +375,7 @@ function QuotaLedgerRow(props: QuotaLedgerRowProps) {
         )}
         <button
           type="button"
-          className={styles.actionButton}
+          className={`${styles.actionButton} ${styles.refreshButton}`}
           onClick={onRefresh}
           disabled={isQuotaRefreshDisabled(
             canRefresh && !file.disabled,
@@ -327,9 +383,9 @@ function QuotaLedgerRow(props: QuotaLedgerRowProps) {
             resetting || claudeReset.busy
           )}
           title={t('auth_files.quota_refresh_hint')}
+          aria-label={t('auth_files.quota_refresh_single')}
         >
-          <IconRefreshCw size={13} className={loading ? styles.spinning : undefined} />
-          <span>{t('auth_files.quota_refresh_single')}</span>
+          <IconRefreshCw size={15} className={loading ? styles.spinning : undefined} />
         </button>
       </div>
 
@@ -357,12 +413,11 @@ export function QuotaLedger(props: QuotaLedgerProps) {
   const {
     entries,
     getQuota,
+    seats,
     nowMs,
     canRefresh,
     resettingQuotaName,
     showEmails,
-    showSecondaryClaude,
-    sortMode,
     onRefresh,
     onReset,
   } = props;
@@ -402,12 +457,11 @@ export function QuotaLedger(props: QuotaLedgerProps) {
                   key={key}
                   entry={entry}
                   quota={getQuota(entry)}
+                  seat={seats.get(entry.file.name)}
                   nowMs={nowMs}
                   canRefresh={canRefresh}
                   resetting={resettingQuotaName === cacheKey}
                   showEmails={showEmails}
-                  showSecondaryClaude={showSecondaryClaude}
-                  sortMode={sortMode}
                   onRefresh={() => onRefresh(entry)}
                   onReset={() => onReset(entry)}
                 />
@@ -416,6 +470,32 @@ export function QuotaLedger(props: QuotaLedgerProps) {
           </div>
         </section>
       ))}
+
+      <dl className={styles.guide}>
+        <div>
+          <dt>
+            <span className={styles.guideBar} aria-hidden="true">
+              <i />
+            </span>
+            {t('quota_management.guide_bar_title')}
+          </dt>
+          <dd>{t('quota_management.guide_bar')}</dd>
+        </div>
+        <div>
+          <dt>
+            <span className={styles.guideMark} aria-hidden="true" />
+            {t('quota_management.guide_mark_title')}
+          </dt>
+          <dd>{t('quota_management.guide_mark')}</dd>
+        </div>
+        <div>
+          <dt>
+            <span aria-hidden="true">≈</span>
+            {t('quota_management.guide_value_title')}
+          </dt>
+          <dd>{t('quota_management.guide_value')}</dd>
+        </div>
+      </dl>
     </div>
   );
 }
