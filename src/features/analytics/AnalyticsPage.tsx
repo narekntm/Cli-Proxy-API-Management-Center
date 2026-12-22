@@ -44,7 +44,7 @@ import styles from './AnalyticsPage.module.scss';
 const RANGE_OPTIONS: AnalyticsRange[] = ['24h', '7d', '30d', '90d', 'all'];
 const SOURCE_OPTIONS: SourceFilter[] = ['all', 'live', 'backfill'];
 const ANALYTICS_POLL_MS = 10_000;
-/** Longer ranges barely move between polls and take the collector about a second to add up. */
+/** New requests barely move the figures of a longer range. */
 const ANALYTICS_LONG_RANGE_POLL_MS = 30_000;
 const INFLIGHT_POLL_MS = 3_000;
 const EMPTY_SELECTION: BreakdownSelection = { provider: '', account: '', model: '' };
@@ -147,18 +147,24 @@ export function AnalyticsPage() {
 
   useEffect(() => {
     if (!livePolling || connectionStatus !== 'connected') return;
+    // A hidden tab stops asking and catches up when it is shown again.
+    const whileVisible = (load: () => void) => () => {
+      if (!document.hidden) load();
+    };
+    const refreshAnalytics = whileVisible(() => void loadAnalytics(true));
+    const refreshInFlight = whileVisible(() => void loadInFlight());
     const analyticsTimer = window.setInterval(
-      () => {
-        void loadAnalytics(true);
-      },
+      refreshAnalytics,
       range === '24h' ? ANALYTICS_POLL_MS : ANALYTICS_LONG_RANGE_POLL_MS
     );
-    const inFlightTimer = window.setInterval(() => {
-      void loadInFlight();
-    }, INFLIGHT_POLL_MS);
+    const inFlightTimer = window.setInterval(refreshInFlight, INFLIGHT_POLL_MS);
+    document.addEventListener('visibilitychange', refreshAnalytics);
+    document.addEventListener('visibilitychange', refreshInFlight);
     return () => {
       window.clearInterval(analyticsTimer);
       window.clearInterval(inFlightTimer);
+      document.removeEventListener('visibilitychange', refreshAnalytics);
+      document.removeEventListener('visibilitychange', refreshInFlight);
     };
   }, [livePolling, connectionStatus, range, loadAnalytics, loadInFlight]);
 
