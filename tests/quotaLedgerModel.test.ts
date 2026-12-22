@@ -219,7 +219,7 @@ describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
     expect(w7d?.usedPercent).toBe(22);
   });
 
-  test('weights Claude Max 5x (5x), Max 20x (20x), and Pro (1x) proportionally in pool summary', () => {
+  test('weights Claude Max (5x), Ultra (10x), and Pro (1x) proportionally in pool summary', () => {
     const now = Date.UTC(2026, 11, 9, 16, 0, 0);
     const entries: QuotaFileEntry[] = [
       {
@@ -317,7 +317,7 @@ describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
       ['Claude Pro', 1, 0],
     ]);
 
-    // Also resolves Max 20x from file rate_limit_tier before quota.planType loads
+    // Also resolves Ultra (raw tier max_20x) from the file before quota.planType loads
     const max20Entries: QuotaFileEntry[] = [
       {
         type: 'claude',
@@ -329,8 +329,8 @@ describe('extractLedgerRow and buildProviderLedgerSummaries', () => {
       },
     ];
     const max20Summary = buildProviderLedgerSummaries(max20Entries, () => undefined, now, t)[0];
-    expect(max20Summary.maxPercent).toBe(2000);
-    expect(max20Summary.segments[0].weight).toBe(20);
+    expect(max20Summary.maxPercent).toBe(1000);
+    expect(max20Summary.segments[0].weight).toBe(10);
   });
 
   test('clamps and dims 5-hour window to 0% with weekly reset when weekly limit is exhausted', () => {

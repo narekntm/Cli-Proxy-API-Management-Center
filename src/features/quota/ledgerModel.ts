@@ -558,6 +558,13 @@ const defaultMetricLabel = (type: QuotaProviderType, t: TFunction): string => {
   }
 };
 
+/**
+ * Weekly usage relative to Claude Pro, as published on claude.com/pricing. Ultra is the renamed
+ * Max 20x plan and still reports the `max_20x` tier, but its weekly allowance is 10x Pro, not 20x.
+ */
+const CLAUDE_MAX_WEIGHT = 5;
+const CLAUDE_ULTRA_WEIGHT = 10;
+
 export function resolveLedgerCapacityWeight(
   entry: QuotaFileEntry,
   quota: QuotaCardState | undefined
@@ -565,18 +572,18 @@ export function resolveLedgerCapacityWeight(
   if (entry.type === 'claude') {
     const state = quota as ClaudeQuotaState | undefined;
     const planType = typeof state?.planType === 'string' ? state.planType.trim().toLowerCase() : '';
-    if (planType === 'plan_max20') return 20;
-    if (planType === 'plan_max5' || planType === 'plan_max') return 5;
+    if (planType === 'plan_max20') return CLAUDE_ULTRA_WEIGHT;
+    if (planType === 'plan_max5' || planType === 'plan_max') return CLAUDE_MAX_WEIGHT;
     if (planType === 'plan_pro' || planType === 'plan_free') return 1;
 
     const rawTier = entry.file['rate_limit_tier'] ?? entry.file['rateLimitTier'];
     const tier = typeof rawTier === 'string' ? rawTier.trim().toLowerCase() : '';
-    if (tier.includes('max_20x')) return 20;
-    if (tier.includes('max_5x')) return 5;
+    if (tier.includes('max_20x')) return CLAUDE_ULTRA_WEIGHT;
+    if (tier.includes('max_5x')) return CLAUDE_MAX_WEIGHT;
 
     const rawOrg = entry.file['organization_type'] ?? entry.file['organizationType'];
     const org = typeof rawOrg === 'string' ? rawOrg.trim().toLowerCase() : '';
-    if (org === 'claude_max') return 5;
+    if (org === 'claude_max') return CLAUDE_MAX_WEIGHT;
   }
 
   return 1;
