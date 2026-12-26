@@ -220,6 +220,7 @@ export interface BalancerConfig {
   enabled: boolean;
   personalPlusFallback: boolean;
   claudeProFallback?: boolean;
+  claudeUltraStandby?: boolean;
   maxWeightRatio: number;
   minPatchIntervalSeconds: number;
 }
@@ -242,14 +243,50 @@ export interface UsageTotals {
   requests: number;
 }
 
+/** Estimated usage of a seat that did not come through the proxy, up to its last reading. */
+export interface OutsideUsage {
+  last30m: { usd: number; tokens: number };
+  last3h: { usd: number; tokens: number };
+  last24h: { usd: number; tokens: number };
+  /** The same days as in `SeatUsage`. */
+  days?: Array<{ day: string; usd: number }>;
+}
+
 /** What one seat has delivered recently. */
 export interface SeatUsage {
   /** Since the current weekly window opened; null while its reset time is unknown. */
   window: UsageTotals | null;
+  /** Missing on collectors that predate the forecast. */
+  last30m?: UsageTotals;
+  last3h?: UsageTotals;
   last24h: UsageTotals;
   last7d: UsageTotals;
+  /** Missing on older collectors; null until the limit is measured. */
+  outside?: OutsideUsage | null;
   /** The latest local days, oldest first, including days without usage. */
   days: Array<{ day: string; usd: number; tokens: number }>;
+}
+
+export interface LimitPoint {
+  atMs: number;
+  /** Percent of the limit left. */
+  remaining: number;
+  /** Percent used outside the proxy since the last reset; missing until the limit is measured. */
+  outside?: number;
+}
+
+/** The current window of one limit, from its start until now. */
+export interface SeatLimit {
+  startMs: number;
+  resetMs: number;
+  history: LimitPoint[];
+}
+
+export interface SeatLimits {
+  weekly: SeatLimit | null;
+  fiveHour: SeatLimit | null;
+  /** API-equivalent value of a full 5-hour limit at the normal rate; null until measured. */
+  fiveHourCapacity: { usd: number; tokens: number } | null;
 }
 
 export interface BalancerAccountStatus {
@@ -283,6 +320,8 @@ export interface BalancerAccountStatus {
   usageMultiplierEndsAtMs?: number | null;
   /** Present on `GET /api/balancer` only. */
   usage?: SeatUsage;
+  /** Present on `GET /api/balancer` only; missing on collectors that predate the forecast. */
+  limits?: SeatLimits;
   currentPriority: number;
   currentWeight: number | null;
   targetPriority: number;
@@ -324,7 +363,11 @@ export interface BalancerSyncResponse extends BalancerStatusResponse {
 export const ANALYTICS_COLLECTOR_URL_KEY = 'cpa.analytics.collectorUrl';
 
 export function resolveCollectorBaseUrl(apiBase: string, overrideUrl?: string | null): string {
-  const custom = (overrideUrl ?? optionalLocalStorage.getItem(ANALYTICS_COLLECTOR_URL_KEY) ?? '').trim();
+  const custom = (
+    overrideUrl ??
+    optionalLocalStorage.getItem(ANALYTICS_COLLECTOR_URL_KEY) ??
+    ''
+  ).trim();
   if (custom) {
     return custom.replace(/\/+$/, '');
   }

@@ -1,0 +1,145 @@
+.wrap {
+  position: relative;
+  min-width: 0;
+}
+
+.svg {
+  display: block;
+  max-width: 100%;
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+
+.grid {
+  stroke: var(--border-color);
+}
+
+.baseline {
+  stroke: var(--border-primary);
+}
+
+.label,
+.nowLabel {
+  fill: var(--text-tertiary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.nowLabel {
+  fill: var(--text-primary);
+  font-weight: 600;
+}
+
+.nextWindow {
+  fill: var(--bg-tertiary);
+  opacity: 0.45;
+}
+
+.empty {
+  fill: var(--error-color);
+  opacity: 0.16;
+}
+
+/* What was used, above the line of what is left: blue through the proxy, pink outside. */
+.pastBands path {
+  fill-opacity: 0.16;
+}
+
+.futureBands path {
+  fill-opacity: 0.06;
+}
+
+.pastBands .outsideBand {
+  fill-opacity: 0.5;
+}
+
+.futureBands .outsideBand {
+  fill-opacity: 0.22;
+}
+
+.pastBands .proxyLine,
+.futureBands .proxyLine {
+  fill: none;
+  stroke-width: 1.25;
+}
+
+.futureBands .proxyLine {
+  stroke-dasharray: 5 4;
+}
+
+.splitItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+
+  i {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+  }
+}
+
+.pastArea {
+  opacity: 0.2;
+}
+
+.futureArea {
+  opacity: 0.07;
+}
+
+.pastLine,
+.futureLine {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.futureLine {
+  stroke-dasharray: 5 4;
+}
+
+.now {
+  stroke: var(--text-primary);
+}
+
+.reset {
+  stroke: var(--text-tertiary);
+}
+
+.crosshair {
+  stroke: var(--border-hover);
+}
+
+.dot {
+  stroke: var(--bg-primary);
+  stroke-width: 2;
+}
+
+.tooltip {
+  position: absolute;
+  top: 26px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 11px;
+  border: 1px solid var(--border-primary);
+  border-radius: 9px;
+  background: var(--floating-surface);
+  box-shadow: var(--floating-shadow);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateX(12px);
+
+  strong {
+    color: var(--text-primary);
+    font-size: 14px;
+  }
+}
+
+.tooltipLeft {
+  transform: translateX(calc(-100% - 12px));
+}

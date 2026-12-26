@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { IconRefreshCw } from '@/components/ui/icons';
-import { formatTokensCompact, formatUsd, formatUsdCompact } from '@/features/analytics/analyticsModel';
+import { formatTokensCompact, formatUsdCompact } from '@/features/analytics/analyticsModel';
 import { formatInstantShort } from '@/utils/quota';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { getQuotaCacheKey } from '@/utils/quota/identity';
@@ -9,14 +8,15 @@ import type { ClaudeQuotaState } from '@/types';
 import { getTypeLabel } from '@/features/authFiles/constants';
 import { deriveAuthFileIdentity } from '@/features/authFiles/identity';
 import { QUOTA_TAB_ORDER } from '../constants';
-import { isQuotaRefreshDisabled, type QuotaFileEntry } from '../logic';
+import type { QuotaFileEntry } from '../logic';
 import { QUOTA_ADAPTERS, type QuotaCardState } from '../providers';
 import type { QuotaProviderType } from '../providers/types';
-import { useClaudeResetGrants } from '../providers/claude/ClaudeResetGrants';
-import { ClaudeResetGrantDialog } from '../providers/claude/ClaudeResetGrantDialog';
 import { QuotaErrorMessage } from './QuotaErrorMessage';
+import { QuotaRowActions } from './QuotaRowActions';
+import { UsageBars } from './UsageBars';
 import {
   computeLedgerPacePercent,
+  describeLedgerNotes,
   extractLedgerRow,
   forecastLedgerWindow,
   formatLedgerResetDisplay,
@@ -27,6 +27,7 @@ import {
   resolveLedgerTone,
   resolveSeatStatus,
   resolveSeatValue,
+  splitLedgerWindows,
   type LedgerSeat,
   type LedgerSeatStatus,
   type LedgerWindowMetric,
@@ -47,9 +48,6 @@ export type QuotaLedgerProps = {
   onReset: (entry: QuotaFileEntry) => void;
 };
 
-/** Shown beside the main limits as one line, not as another full meter. */
-const isSideLimit = (metric: LedgerWindowMetric) => metric.id === 'seven-day-fable';
-
 const STATUS_CLASS: Record<LedgerSeatStatus, string> = {
   in_use: styles.statusActive,
   standby: styles.statusQuiet,
@@ -68,6 +66,8 @@ type QuotaLedgerRowProps = {
   canRefresh: boolean;
   resetting: boolean;
   showEmails: boolean;
+  /** Overview leaves out the sentence about the pace: it averages over the whole window. */
+  showOutlook?: boolean;
   onRefresh: () => void;
   onReset: () => void;
 };
@@ -127,7 +127,6 @@ function LimitCell(props: { metric: LedgerWindowMetric; nowMs: number }) {
 function UsageCell(props: { usage: NonNullable<LedgerSeat['usage']> }) {
   const { usage } = props;
   const { t } = useTranslation();
-  const max = Math.max(...usage.days.map((day) => day.usd));
 
   return (
     <div className={styles.cell}>
@@ -140,22 +139,7 @@ function UsageCell(props: { usage: NonNullable<LedgerSeat['usage']> }) {
           })}
         </small>
       </div>
-      <div
-        className={styles.days}
-        role="img"
-        aria-label={t('quota_management.days_chart', { days: usage.days.length })}
-      >
-        {usage.days.map((day) => (
-          <span
-            key={day.day}
-            title={`${day.day} · ${formatUsd(day.usd)} · ${t('quota_management.token_amount', {
-              tokens: formatTokensCompact(day.tokens),
-            })}`}
-          >
-            <i style={{ height: max > 0 ? `${(day.usd / max) * 100}%` : 0 }} />
-          </span>
-        ))}
-      </div>
+      <UsageBars usage={usage} />
     </div>
   );
 }
@@ -194,14 +178,14 @@ function OutlookLine(props: { metric: LedgerWindowMetric; seat?: LedgerSeat; now
   }
 }
 
-function QuotaLedgerRow(props: QuotaLedgerRowProps) {
+export function QuotaLedgerRow(props: QuotaLedgerRowProps) {
   const { entry, quota, seat, nowMs, canRefresh, resetting, showEmails, onRefresh, onReset } =
     props;
+  const { showOutlook = true } = props;
   const { t } = useTranslation();
   const adapter = QUOTA_ADAPTERS[entry.type];
   const file = entry.file;
   const status = quota?.status ?? 'idle';
-  const loading = status === 'loading';
 
   const identity = deriveAuthFileIdentity(file);
   const mask = (value: string) => (showEmails ? value : maskEmailText(value));
@@ -215,9 +199,8 @@ function QuotaLedgerRow(props: QuotaLedgerRowProps) {
     .join(' · ');
 
   const rowModel = useMemo(() => extractLedgerRow(entry, quota, t), [entry, quota, t]);
-  const [mainLimit] = rowModel.windows;
-  const limits = rowModel.windows.filter((metric) => metric === mainLimit || !isSideLimit(metric));
-  const sideLimits = rowModel.windows.filter((metric) => !limits.includes(metric));
+  const { limits } = splitLedgerWindows(rowModel);
+  const [mainLimit] = limits;
   // Claude Ultra has a weekly limit and no 5-hour one; say so instead of leaving a gap.
   const lacksFiveHour =
     entry.type === 'claude' &&
@@ -228,44 +211,7 @@ function QuotaLedgerRow(props: QuotaLedgerRowProps) {
   const seatStatus = resolveSeatStatus(seat, Boolean(file.disabled));
   const share = seat?.managed ? Math.round(seat.effectiveSharePercent) : 0;
 
-  const claudeReset = useClaudeResetGrants(
-    file,
-    entry.type === 'claude' && status !== 'idle',
-    !canRefresh || loading || resetting,
-    quota,
-    onRefresh
-  );
-
-  const showCodexReset =
-    entry.type === 'codex' &&
-    status === 'success' &&
-    Boolean(adapter.resetQuota) &&
-    quota !== undefined &&
-    Boolean(adapter.canResetQuota?.(quota));
-
-  const showClaudeResetButton =
-    entry.type === 'claude' && status === 'success' && (claudeReset.count ?? 0) > 0;
-
-  const { manualResets } = rowModel;
-  const notes = [
-    ...sideLimits.map((metric) =>
-      t('quota_management.side_limit', {
-        label: metric.label,
-        percent: metric.remainingPercent === null ? '--' : `${metric.remainingPercent}%`,
-      })
-    ),
-    ...(manualResets?.availableCount
-      ? [
-          [
-            `${t('quota_management.ledger_manual_resets')}: ${manualResets.availableCount}`,
-            manualResets.nextResetLabel &&
-              `${t('quota_management.windows_credit_expires')} ${manualResets.nextResetLabel}`,
-          ]
-            .filter(Boolean)
-            .join(' · '),
-        ]
-      : []),
-  ];
+  const notes = describeLedgerNotes(rowModel, t);
 
   return (
     <div className={`${styles.row} ${file.disabled ? styles.rowDisabled : ''}`}>
@@ -331,7 +277,9 @@ function QuotaLedgerRow(props: QuotaLedgerRowProps) {
               {seat?.usage && <UsageCell usage={seat.usage} />}
             </div>
             <div className={styles.footer}>
-              {mainLimit && <OutlookLine metric={mainLimit} seat={seat} nowMs={nowMs} />}
+              {showOutlook && mainLimit && (
+                <OutlookLine metric={mainLimit} seat={seat} nowMs={nowMs} />
+              )}
               {notes.map((note) => (
                 <span key={note} className={styles.note}>
                   {note}
@@ -347,64 +295,15 @@ function QuotaLedgerRow(props: QuotaLedgerRowProps) {
         )}
       </div>
 
-      <div className={styles.actions}>
-        {showClaudeResetButton && (
-          <button
-            type="button"
-            className={styles.actionButton}
-            disabled={claudeReset.blocked}
-            onClick={claudeReset.openDialog}
-            aria-haspopup="dialog"
-            title={t(`claude_reset.${claudeReset.buttonLabel}`)}
-          >
-            <IconRefreshCw size={13} className={claudeReset.busy ? styles.spinning : undefined} />
-            <span>{t(`claude_reset.${claudeReset.buttonLabel}`)}</span>
-          </button>
-        )}
-        {showCodexReset && (
-          <button
-            type="button"
-            className={styles.actionButton}
-            onClick={onReset}
-            disabled={!canRefresh || loading || resetting}
-            title={t('codex_quota.reset_button')}
-          >
-            <IconRefreshCw size={13} className={resetting ? styles.spinning : undefined} />
-            <span>{t('codex_quota.reset_button')}</span>
-          </button>
-        )}
-        <button
-          type="button"
-          className={`${styles.actionButton} ${styles.refreshButton}`}
-          onClick={onRefresh}
-          disabled={isQuotaRefreshDisabled(
-            canRefresh && !file.disabled,
-            loading,
-            resetting || claudeReset.busy
-          )}
-          title={t('auth_files.quota_refresh_hint')}
-          aria-label={t('auth_files.quota_refresh_single')}
-        >
-          <IconRefreshCw size={15} className={loading ? styles.spinning : undefined} />
-        </button>
-      </div>
-
-      {entry.type === 'claude' && (
-        <ClaudeResetGrantDialog
-          open={claudeReset.open}
-          grants={claudeReset.grants}
-          selected={claudeReset.selected}
-          canRedeemGrant={claudeReset.canRedeemGrant}
-          onSelect={claudeReset.selectGrant}
-          busy={claudeReset.busy}
-          loading={claudeReset.loading}
-          pendingGrantId={claudeReset.pendingGrantId}
-          message={claudeReset.message}
-          name={displayTitle}
-          onConfirm={() => void claudeReset.confirm()}
-          onClose={claudeReset.closeDialog}
-        />
-      )}
+      <QuotaRowActions
+        entry={entry}
+        quota={quota}
+        name={displayTitle}
+        canRefresh={canRefresh}
+        resetting={resetting}
+        onRefresh={onRefresh}
+        onReset={onReset}
+      />
     </div>
   );
 }

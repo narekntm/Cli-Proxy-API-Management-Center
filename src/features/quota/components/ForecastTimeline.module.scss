@@ -1,0 +1,243 @@
+@use '../../../styles/mixins' as *;
+
+/* The name column lines up with the account column of the rows below. */
+$name-column: 200px;
+$column-gap: 28px;
+$bar-height: 28px;
+
+.wrap {
+  position: relative;
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.timeline {
+  position: relative;
+  display: grid;
+  grid-template-columns: $name-column minmax(0, 1fr);
+  gap: 0 $column-gap;
+  font-size: 12px;
+  touch-action: pan-y;
+}
+
+.axis {
+  position: relative;
+  height: 22px;
+  color: var(--text-tertiary);
+
+  strong {
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+
+  > span {
+    position: absolute;
+    top: 0;
+    padding-left: 5px;
+    white-space: nowrap;
+  }
+}
+
+.lane {
+  display: contents;
+}
+
+.name {
+  line-height: $bar-height;
+  color: var(--text-secondary);
+  @include text-ellipsis;
+}
+
+/* The bar, and under it a line for the reset caption. */
+.track {
+  position: relative;
+  height: $bar-height + 24px;
+}
+
+.gridLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border-color);
+}
+
+.segment {
+  position: absolute;
+  top: 0;
+  height: $bar-height;
+  padding: 0 9px;
+  /* A gap in the card's own colour keeps neighbouring stretches apart. */
+  border-right: 2px solid var(--bg-primary);
+  border-radius: 6px;
+  background-clip: padding-box;
+  line-height: $bar-height;
+  color: var(--text-primary);
+  @include text-ellipsis;
+
+  &:empty {
+    padding: 0;
+  }
+}
+
+.working {
+  background-color: color-mix(in srgb, var(--viz-success) 38%, var(--bg-primary));
+  font-weight: 600;
+}
+
+.waiting {
+  background-color: var(--bg-tertiary);
+}
+
+.segment.waiting {
+  color: var(--text-tertiary);
+}
+
+.paused {
+  background-color: color-mix(in srgb, var(--amber-color) 34%, var(--bg-primary));
+}
+
+.usedUp {
+  background-color: color-mix(in srgb, var(--error-color) 28%, var(--bg-primary));
+}
+
+.fiveHourReset {
+  position: absolute;
+  top: $bar-height - 7px;
+  width: 1px;
+  height: 7px;
+  background: var(--text-primary);
+  opacity: 0.6;
+}
+
+.weeklyReset {
+  position: absolute;
+  top: -3px;
+  width: 2px;
+  height: $bar-height + 20px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text-primary);
+
+  > span {
+    position: absolute;
+    bottom: -1px;
+    left: 7px;
+    font-size: 11.5px;
+    line-height: 15px;
+    white-space: nowrap;
+    color: var(--text-secondary);
+  }
+}
+
+.captionLeft > span {
+  right: 7px;
+  left: auto;
+}
+
+.cursor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--primary-color);
+}
+
+.overlay {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: $name-column + $column-gap;
+  z-index: 6;
+  pointer-events: none;
+}
+
+.tooltip {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 12px;
+  border: 1px solid var(--border-primary);
+  border-radius: 9px;
+  background: var(--floating-surface);
+  box-shadow: var(--floating-shadow);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transform: translateX(12px);
+
+  strong {
+    font-size: 13px;
+    color: var(--text-primary);
+  }
+
+  > div {
+    display: grid;
+    grid-template-columns: 9px minmax(90px, auto) minmax(70px, auto) auto;
+    align-items: center;
+    gap: 8px;
+  }
+
+  i {
+    height: 9px;
+    border-radius: 2px;
+  }
+}
+
+.tooltipLeft {
+  transform: translateX(calc(-100% - 12px));
+}
+
+.caption {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 2px 0 0 #{$name-column + $column-gap};
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+
+  i {
+    width: 1px;
+    height: 7px;
+    background: var(--text-primary);
+    opacity: 0.6;
+  }
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@media (max-width: 1280px) {
+  .timeline {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .corner {
+    display: none;
+  }
+
+  .overlay {
+    left: 0;
+  }
+
+  .caption {
+    margin-left: 0;
+  }
+}
+
+@include mobile {
+  .tooltip > div {
+    grid-template-columns: 9px 84px auto;
+
+    > span:last-child {
+      display: none;
+    }
+  }
+}

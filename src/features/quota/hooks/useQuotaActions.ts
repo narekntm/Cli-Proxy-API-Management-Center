@@ -70,7 +70,7 @@ export function useQuotaActions(disableControls: boolean) {
   );
 
   const resetQuota = useCallback(
-    (file: AuthFileItem, adapter: QuotaAdapter) => {
+    (file: AuthFileItem, adapter: QuotaAdapter, onDone?: () => void) => {
       const resetQuotaFn = adapter.resetQuota;
       if (!resetQuotaFn) return;
       if (disableControls || file.disabled) return;
@@ -100,6 +100,7 @@ export function useQuotaActions(disableControls: boolean) {
               showNotification(t('codex_quota.reset_success', { name: file.name }), 'success');
             }
           });
+          onDone?.();
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : t('common.unknown_error');
           commitIfQuotaCacheCurrent(cacheGeneration, () => {

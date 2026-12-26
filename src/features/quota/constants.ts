@@ -27,10 +27,12 @@ export type QuotaSortMode = (typeof QUOTA_SORT_MODES)[number];
 /** Card layout (Even rows / Stacked / Compact), kept in localStorage across sessions. */
 export const QUOTA_CARD_LAYOUT_KEY = 'quotaPage.cardLayout';
 
-/** Top-level Quota page view mode: dense Ledger (default) or classic Cards grid. */
-export const QUOTA_VIEW_MODES = ['ledger', 'cards'] as const;
+/** Top-level Quota page view mode: Overview (default), dense Ledger or classic Cards grid. */
+export const QUOTA_VIEW_MODES = ['overview', 'ledger', 'cards'] as const;
 export type QuotaViewMode = (typeof QUOTA_VIEW_MODES)[number];
-export const QUOTA_VIEW_MODE_KEY = 'quotaPage.viewMode';
+/** Not `quotaPage.viewMode`: a choice saved before Overview existed must not hide it. */
+export const QUOTA_VIEW_MODE_KEY = 'quotaPage.view';
+export const QUOTA_FORECAST_BASIS_KEY = 'quotaPage.forecastBasis';
 export const QUOTA_SHOW_EMAILS_KEY = 'quotaPage.showEmails';
 
 /** Column minimums and gaps for the Stacked and Compact layouts; Even rows uses `.grid`. */

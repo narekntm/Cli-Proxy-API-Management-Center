@@ -31,6 +31,7 @@ import { QuotaHeader } from './components/QuotaHeader';
 import { QuotaCard } from './components/QuotaCard';
 import { QuotaLedger } from './components/QuotaLedger';
 import { QuotaLedgerSummary } from './components/QuotaLedgerSummary';
+import { QuotaOverview } from './components/QuotaOverview';
 import { QuotaTimeline } from './components/QuotaTimeline';
 import {
   CARD_ENTRANCE_BUDGET_MS,
@@ -80,15 +81,18 @@ const SKELETON_CARD_COUNT = 6;
  */
 const displayNameFor = (name: string) => name;
 
+const isViewMode = (value: string | null): value is QuotaViewMode =>
+  (QUOTA_VIEW_MODES as readonly (string | null)[]).includes(value);
+
 const readStoredViewMode = (): QuotaViewMode => {
-  if (typeof window === 'undefined') return 'ledger';
+  if (typeof window === 'undefined') return 'overview';
   try {
     const raw = window.localStorage.getItem(QUOTA_VIEW_MODE_KEY);
-    if (raw === 'cards' || raw === 'ledger') return raw;
+    if (isViewMode(raw)) return raw;
   } catch {
     // ignore storage failures
   }
-  return 'ledger';
+  return 'overview';
 };
 
 const readStoredShowEmails = (): boolean => {
@@ -116,6 +120,8 @@ export function QuotaPage() {
     () => readQuotaUiState()?.sortMode ?? 'smart'
   );
   const [viewMode, setViewMode] = useState<QuotaViewMode>(readStoredViewMode);
+  // Overview and Ledger list every account and read the usage collector; Cards does neither.
+  const listsAll = viewMode !== 'cards';
   const [showEmails, setShowEmails] = useState<boolean>(readStoredShowEmails);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
@@ -165,21 +171,40 @@ export function QuotaPage() {
   // Seat sizes and recent usage from the usage collector. Optional: without it the ledger falls
   // back to plan ratios and shows percentages only.
   const [seats, setSeats] = useState<ReadonlyMap<string, LedgerSeat>>(() => new Map());
-  const minute = useNow(viewMode === 'ledger');
+  const [ultraStandby, setUltraStandby] = useState(false);
+  // Overview waits for the first answer, so it does not draw plain bars and then swap them.
+  const [seatsSettled, setSeatsSettled] = useState(false);
+  const [seatsRevision, setSeatsRevision] = useState(0);
+  const minute = useNow(listsAll);
   useEffect(() => {
-    if (connectionStatus !== 'connected' || viewMode !== 'ledger' || files.length === 0) return;
+    if (connectionStatus !== 'connected' || !listsAll || files.length === 0) return;
     const controller = new AbortController();
     analyticsApi
       .getBalancerStatus(controller.signal)
       .then((status) => {
         if (controller.signal.aborted) return;
         setSeats(new Map(status.accounts.map((account) => [account.name, account])));
+        setUltraStandby(status.config.claudeUltraStandby === true);
       })
       .catch(() => {
         if (!controller.signal.aborted) setSeats(new Map());
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setSeatsSettled(true);
       });
     return () => controller.abort();
-  }, [connectionStatus, files, minute, viewMode]);
+  }, [connectionStatus, files, minute, listsAll, seatsRevision]);
+
+  // The collector keeps its own readings; without this a refresh or reset shows up there late.
+  const rereadSeats = useCallback(async () => {
+    if (!listsAll) return;
+    try {
+      await analyticsApi.syncBalancerNow();
+    } catch {
+      // The collector is optional; the next poll picks up whatever it has.
+    }
+    setSeatsRevision((revision) => revision + 1);
+  }, [listsAll]);
 
   useEffect(() => {
     void loadFiles();
@@ -240,7 +265,7 @@ export function QuotaPage() {
 
   // 只在「最快恢复优先」下订阅分钟时钟。默认序下不门控的话，pageItems 每分钟
   // 换一次身份，会反复空转下面那个「刷新本页额度」的 loading 下降沿 effect。
-  const tick = useNow(sortMode !== 'default' || viewMode === 'ledger');
+  const tick = useNow(sortMode !== 'default' || listsAll);
   const sortNow = sortMode === 'default' ? 0 : tick;
   const ledgerNow = tick;
 
@@ -284,10 +309,10 @@ export function QuotaPage() {
   // 汇总条中的分段顺序与 Ledger 保持一致（按组内 Smart / Soonest 排序）。
   const sortedSummaryEntries = useMemo(
     () =>
-      viewMode === 'ledger'
+      listsAll
         ? sortQuotaEntries(entries, sortMode, resolveNextRecovery, resolveSmartSignal)
         : entries,
-    [entries, sortMode, resolveNextRecovery, resolveSmartSignal, viewMode]
+    [entries, sortMode, resolveNextRecovery, resolveSmartSignal, listsAll]
   );
 
   const { pageItems, currentPage, totalPages } = useMemo(
@@ -313,7 +338,7 @@ export function QuotaPage() {
   }, []);
 
   const handleViewModeChange = useCallback((next: string) => {
-    const mode: QuotaViewMode = next === 'cards' ? 'cards' : 'ledger';
+    const mode: QuotaViewMode = isViewMode(next) ? next : 'overview';
     setViewMode(mode);
     try {
       window.localStorage.setItem(QUOTA_VIEW_MODE_KEY, mode);
@@ -359,10 +384,10 @@ export function QuotaPage() {
 
   const ledgerSummaries = useMemo(
     () =>
-      viewMode === 'ledger'
+      listsAll
         ? buildProviderLedgerSummaries(sortedSummaryEntries, getQuota, ledgerNow, t, seats)
         : [],
-    [sortedSummaryEntries, getQuota, ledgerNow, t, viewMode, seats]
+    [sortedSummaryEntries, getQuota, ledgerNow, t, listsAll, seats]
   );
 
   const { loadedCount, attentionCount } = useMemo(() => {
@@ -402,6 +427,17 @@ export function QuotaPage() {
   const { batchLoading, loadQuota } = useQuotaBatchLoader();
   const { resettingQuotaName, refreshQuota, resetQuota } = useQuotaActions(disableControls);
 
+  const handleRefreshRow = useCallback(
+    (entry: QuotaFileEntry) =>
+      void refreshQuota(entry.file, QUOTA_ADAPTERS[entry.type]).then(rereadSeats),
+    [refreshQuota, rereadSeats]
+  );
+  const handleResetRow = useCallback(
+    (entry: QuotaFileEntry) =>
+      resetQuota(entry.file, QUOTA_ADAPTERS[entry.type], () => void rereadSeats()),
+    [resetQuota, rereadSeats]
+  );
+
   const pendingRefreshRef = useRef<number | null>(null);
   const prevLoadingRef = useRef(loading);
 
@@ -434,7 +470,7 @@ export function QuotaPage() {
         disableControls
       )
     ) {
-      void loadQuota(viewMode === 'ledger' ? sortedEntries : pageItems);
+      void loadQuota(listsAll ? sortedEntries : pageItems).then(rereadSeats);
     }
   }, [
     disableControls,
@@ -443,16 +479,17 @@ export function QuotaPage() {
     loading,
     loadQuota,
     pageItems,
+    rereadSeats,
     sessionGeneration,
     sortedEntries,
-    viewMode,
+    listsAll,
   ]);
 
-  // In Ledger view, auto-load idle credentials once per session so pool summaries populate immediately.
+  // In Overview and Ledger, auto-load idle credentials once per session so pool summaries populate immediately.
   const ledgerAutoLoadedRef = useRef<number | null>(null);
   useEffect(() => {
     if (
-      viewMode !== 'ledger' ||
+      !listsAll ||
       disableControls ||
       loading ||
       batchLoading ||
@@ -481,7 +518,7 @@ export function QuotaPage() {
     loading,
     loadQuota,
     sessionGeneration,
-    viewMode,
+    listsAll,
   ]);
 
   useDevinQuotaAutoLoad(
@@ -551,8 +588,8 @@ export function QuotaPage() {
         attentionCount={attentionCount}
         refreshing={loading || batchLoading}
         disableControls={disableControls}
-        showEmails={viewMode === 'ledger' ? showEmails : undefined}
-        onToggleShowEmails={viewMode === 'ledger' ? handleToggleShowEmails : undefined}
+        showEmails={listsAll ? showEmails : undefined}
+        onToggleShowEmails={listsAll ? handleToggleShowEmails : undefined}
         onRefreshPage={handleRefreshPage}
       />
 
@@ -567,7 +604,7 @@ export function QuotaPage() {
             onChange={handleTabChange}
           />
           <div className={styles.tabsRightControls}>
-            {viewMode === 'ledger' && (
+            {listsAll && (
               <div className={styles.viewModeSelect}>
                 <Select
                   value={sortMode}
@@ -683,6 +720,23 @@ export function QuotaPage() {
               )
             }
           />
+        ) : viewMode === 'overview' && !seatsSettled ? (
+          <Skeleton height={420} rounded={14} />
+        ) : viewMode === 'overview' ? (
+          <QuotaOverview
+            entries={filterEntriesByTab(sortedSummaryEntries, tab)}
+            getQuota={getQuota}
+            seats={seats}
+            summaries={ledgerSummaries}
+            ultraStandby={ultraStandby}
+            resolvedTheme={resolvedTheme}
+            nowMs={ledgerNow}
+            canRefresh={canUseActions}
+            resettingQuotaName={resettingQuotaName}
+            showEmails={showEmails}
+            onRefresh={handleRefreshRow}
+            onReset={handleResetRow}
+          />
         ) : viewMode === 'ledger' ? (
           <QuotaLedger
             entries={sortedEntries}
@@ -692,8 +746,8 @@ export function QuotaPage() {
             canRefresh={canUseActions}
             resettingQuotaName={resettingQuotaName}
             showEmails={showEmails}
-            onRefresh={(entry) => void refreshQuota(entry.file, QUOTA_ADAPTERS[entry.type])}
-            onReset={(entry) => resetQuota(entry.file, QUOTA_ADAPTERS[entry.type])}
+            onRefresh={handleRefreshRow}
+            onReset={handleResetRow}
           />
         ) : (
           // One container for every layout, so switching layouts never remounts the cards.

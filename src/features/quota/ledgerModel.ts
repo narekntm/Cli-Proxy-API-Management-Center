@@ -157,6 +157,42 @@ export type LedgerRowModel = {
   manualResets?: LedgerManualResets;
 };
 
+/** The Fable limit is a note beside the main limits, not another full meter. */
+export function splitLedgerWindows(row: LedgerRowModel): {
+  limits: LedgerWindowMetric[];
+  sideLimits: LedgerWindowMetric[];
+} {
+  const isSide = (metric: LedgerWindowMetric, index: number) =>
+    index > 0 && metric.id === 'seven-day-fable';
+  return {
+    limits: row.windows.filter((metric, index) => !isSide(metric, index)),
+    sideLimits: row.windows.filter(isSide),
+  };
+}
+
+/** Side limits and unused manual resets, one short text each. */
+export function describeLedgerNotes(row: LedgerRowModel, t: TFunction): string[] {
+  const notes = splitLedgerWindows(row).sideLimits.map((metric) =>
+    t('quota_management.side_limit', {
+      label: metric.label,
+      percent: metric.remainingPercent === null ? '--' : `${metric.remainingPercent}%`,
+    })
+  );
+  const { manualResets } = row;
+  if (manualResets?.availableCount) {
+    notes.push(
+      [
+        `${t('quota_management.ledger_manual_resets')}: ${manualResets.availableCount}`,
+        manualResets.nextResetLabel &&
+          `${t('quota_management.windows_credit_expires')} ${manualResets.nextResetLabel}`,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    );
+  }
+  return notes;
+}
+
 export type LedgerSegment = {
   key: string;
   remainingPercent: number | null;
@@ -175,7 +211,21 @@ export type LedgerSeat = Pick<
   | 'usageMultiplier'
   | 'usageMultiplierEndsAtMs'
   | 'usage'
->;
+> &
+  Partial<
+    Pick<
+      BalancerAccountStatus,
+      | 'plan'
+      | 'limits'
+      | 'weeklyRemaining'
+      | 'weeklyResetAtMs'
+      | 'fiveHourRemaining'
+      | 'fiveHourResetAtMs'
+      | 'quotaObservedAtMs'
+      | 'targetPriority'
+      | 'targetWeight'
+    >
+  >;
 
 export type LedgerValue = { usd: number; tokens: number };
 
